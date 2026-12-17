@@ -37,7 +37,8 @@ registry() { DOCKER_CONFIG="$anon" "$@"; }
 
 verify() {
   local release="$1" chart_version="$2" image_tag="$3" meta digest
-  meta="$(registry helm show chart "$oci/$release" --version "$chart_version" 2>"$anon/err")"
+  meta="$(registry helm show chart "$oci/$release" --version "$chart_version" 2>"$anon/err")" \
+    || { echo "chart $release $chart_version: not found in $oci" >&2; cat "$anon/err" >&2; exit 1; }
   digest="$(sed -n 's/^Digest: //p' "$anon/err")"
   [[ -n "$image_tag" ]] || image_tag="$(sed -n 's/^appVersion: //p' <<<"$meta" | tr -d '"')"
   registry cosign verify "ghcr.io/gopal-devops-labs/charts/$release@$digest" \

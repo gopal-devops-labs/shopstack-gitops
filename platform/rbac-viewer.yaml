@@ -1,0 +1,38 @@
+# Read-only access for developers: see pods, logs, workloads and
+# events in the namespace; no Secrets and no changes. Bound to a group, so
+# access is managed by group membership (Entra ID / IAM on AKS / EKS).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: shopstack-viewer
+  namespace: shopstack
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log, services, endpoints, configmaps, events, persistentvolumeclaims]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [policy]
+    resources: [poddisruptionbudgets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: shopstack-viewer
+  namespace: shopstack
+subjects:
+  - kind: Group
+    name: shopstack-developers
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: shopstack-viewer
+  apiGroup: rbac.authorization.k8s.io

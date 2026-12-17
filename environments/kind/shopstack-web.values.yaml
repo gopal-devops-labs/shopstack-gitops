@@ -1,0 +1,6 @@
+# shopstack-web settings for the kind lab environment.
+# The chart version this environment runs is pinned in scripts/kind-deploy.sh.
+config:
+  environment: kind
+autoscaling:
+  scaleDownStabilizationSeconds: 60

@@ -1,0 +1,12 @@
+# The application namespace. Pod Security Admission enforces the `restricted`
+# level: pods must run non-root, drop all capabilities, use the
+# RuntimeDefault seccomp profile and disallow privilege escalation.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shopstack
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

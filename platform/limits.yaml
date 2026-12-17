@@ -1,0 +1,31 @@
+# Namespace guardrails owned by the platform team.
+# LimitRange: defaults for any container that doesn't set requests or limits,
+# and a per-container ceiling. ResourceQuota: a cap for the whole namespace,
+# sized for 4 API + 3 web pods at their HPA maximum, PostgreSQL, a hook Job
+# and a rolling-update surge.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: defaults
+  namespace: shopstack
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 50m, memory: 64Mi }
+      default: { cpu: 500m, memory: 256Mi }
+      max: { cpu: "1", memory: 1Gi }
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: shopstack
+  namespace: shopstack
+spec:
+  hard:
+    pods: "20"
+    requests.cpu: "3"
+    requests.memory: 3Gi
+    limits.cpu: "10"
+    limits.memory: 6Gi
+    persistentvolumeclaims: "4"
+    requests.storage: 10Gi

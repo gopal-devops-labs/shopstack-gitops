@@ -1,0 +1,7 @@
+# Lint settings for scripts/smoke_test.py, the same rules as the service repos.
+line-length = 120
+target-version = "py312"
+
+[lint]
+# E/F: errors, I: import order, B: likely bugs, UP: modern syntax, S: security (bandit), SIM: simplifications
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "N"]

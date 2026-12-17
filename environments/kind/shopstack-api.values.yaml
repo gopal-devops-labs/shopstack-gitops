@@ -1,0 +1,10 @@
+# shopstack-api settings for the kind lab environment.
+# The chart version this environment runs is pinned in scripts/kind-deploy.sh.
+config:
+  environment: kind
+  docsEnabled: true
+seed:
+  enabled: true
+autoscaling:
+  # Scale down after 60 s of low load instead of 300 s, so the HPA drill is quick.
+  scaleDownStabilizationSeconds: 60

@@ -1,0 +1,109 @@
+# Drill client for the failure drills (drills/README.md).
+# A pod that sends requests to the web Service, so every request goes web -> API -> PostgreSQL.
+# It runs the web image (Python is already there), meets Pod Security `restricted`, and may only
+# talk to the web tier. Apply with `kubectl apply -f drills/client.yaml`; delete when done.
+#
+#   kubectl -n shopstack exec drill-client -- python /drill/load.py --seconds 60 --workers 4
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: drill-client
+  namespace: shopstack
+  labels:
+    app.kubernetes.io/name: drill-client
+data:
+  load.py: |
+    """Request loop: GET a URL from N threads for S seconds; report every failure and a summary."""
+    import argparse, threading, time, urllib.error, urllib.request
+
+    p = argparse.ArgumentParser()
+    p.add_argument("--url", default="http://shopstack-web:8080/")
+    p.add_argument("--seconds", type=float, default=60)
+    p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--pause", type=float, default=0.05, help="seconds between requests per worker")
+    a = p.parse_args()
+
+    lock = threading.Lock()
+    stats = {"ok": 0, "failed": 0}
+    end = time.monotonic() + a.seconds
+
+    def worker():
+        while time.monotonic() < end:
+            try:
+                with urllib.request.urlopen(a.url, timeout=5) as r:
+                    status = r.status
+            except urllib.error.HTTPError as e:
+                status = e.code
+            except Exception as e:  # connection refused, timeout, reset
+                status = type(e).__name__
+            with lock:
+                if status == 200:
+                    stats["ok"] += 1
+                else:
+                    stats["failed"] += 1
+                    print(f"{time.strftime('%H:%M:%S')} FAILED {status}", flush=True)
+            time.sleep(a.pause)
+
+    threads = [threading.Thread(target=worker) for _ in range(a.workers)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    total = stats["ok"] + stats["failed"]
+    print(f"{total} requests in {a.seconds:.0f}s with {a.workers} workers: {stats['ok']} ok, {stats['failed']} failed", flush=True)
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: drill-client
+  namespace: shopstack
+  labels:
+    app.kubernetes.io/name: drill-client
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: client
+      image: ghcr.io/gopal-devops-labs/shopstack-web:1.1.0
+      command: ["sleep", "infinity"]
+      resources:
+        requests: { cpu: 100m, memory: 64Mi }
+        limits: { cpu: "1", memory: 128Mi }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+      volumeMounts:
+        - { name: drill, mountPath: /drill, readOnly: true }
+  volumes:
+    - name: drill
+      configMap:
+        name: drill-client
+---
+# Egress to the web tier only (DNS comes from the namespace's allow-dns policy).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: drill-client
+  namespace: shopstack
+  labels:
+    app.kubernetes.io/name: drill-client
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: drill-client
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shopstack-web
+              app.kubernetes.io/component: web
+      ports:
+        - { port: 8080, protocol: TCP }

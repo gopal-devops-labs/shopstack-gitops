@@ -1,0 +1,5 @@
+# Who must review changes (GitHub requests their review automatically).
+# In a company: the platform team (for example @gopal-devops-labs/platform-team)
+# owns this repo; the architecture group reviews docs/adr/, and each service team
+# reviews its own environments/*/<service>.values.yaml.
+* @charyulu

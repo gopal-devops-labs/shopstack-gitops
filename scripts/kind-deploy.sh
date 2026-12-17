@@ -23,7 +23,7 @@ images="${IMAGES:-ghcr}"
 
 # Chart versions this environment runs.
 api_chart_version="${API_CHART_VERSION:-0.2.1}"
-web_chart_version="${WEB_CHART_VERSION:-0.1.3}"
+web_chart_version="${WEB_CHART_VERSION:-0.1.4}"
 
 sign_issuer=https://token.actions.githubusercontent.com
 ci_identity='^https://github.com/gopal-devops-labs/shopstack-ci/\.github/workflows'

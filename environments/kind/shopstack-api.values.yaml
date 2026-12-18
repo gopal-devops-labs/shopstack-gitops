@@ -17,3 +17,8 @@ networkPolicy:
     - podSelector:
         matchLabels:
           app.kubernetes.io/name: smoke-gate
+# Failing-migration drill: a short migration deadline and a pod change to deploy.
+migration:
+  activeDeadlineSeconds: 30
+podAnnotations:
+  drill: failing-migration

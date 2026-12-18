@@ -12,6 +12,3 @@ autoscaling:
 # defaults.
 rollout:
   enabled: true
-# Canary drill: run web 1.1.0 (signed) instead of the chart's appVersion 1.1.1.
-image:
-  tag: "1.1.0"

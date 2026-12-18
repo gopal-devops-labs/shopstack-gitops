@@ -8,7 +8,7 @@ autoscaling:
   maxReplicas: 6
   scaleDownStabilizationSeconds: 60
 # Canary releases with Argo Rollouts: a new version goes to 1 of 4 pods, waits for
-# `kubectl argo rollouts promote` (or abort), then 50%, then everything. The steps are the chart's
-# defaults.
+# `kubectl argo rollouts promote` (or abort), then 50%, then everything. Going back to one of the
+# last 2 revisions (a `git revert`) skips the steps. Both are the chart's defaults.
 rollout:
   enabled: true

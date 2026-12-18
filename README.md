@@ -62,7 +62,7 @@ Every change is a pull request to `main`; Argo CD applies it after the merge.
 | --- | --- |
 | Deploy a new chart version | `targetRevision` in `apps/kind/<service>.yaml` |
 | Change a setting | `environments/kind/<service>.values.yaml` |
-| Roll back | `git revert` the change |
+| Roll back | `git revert` the change. A web rollback to an older version skips the canary steps |
 | Promote or abort a web canary | `kubectl argo rollouts promote shopstack-web -n shopstack` (or `abort`), or the Argo CD UI |
 | Stop changes during an incident (break-glass) | Turn off auto-sync for the Application in Argo CD, fix, then turn it back on |
 
@@ -93,7 +93,7 @@ The service charts assume these exist. Here this repo provides them; in the clou
 Eighteen drills, in two rounds, broke the environment on purpose while a client measured what users saw. Method, numbers and findings: [drills/README.md](drills/README.md).
 
 - **Round 1 (Helm installs):** pod deletion, node drain, load-driven autoscaling, a failing migration, a bad image tag, root and privileged pods, a pod reaching the database, RBAC, and losing the database pod. All nine passed; one found pods piling onto one node after a restart (fixed).
-- **Round 2 (Argo CD):** bootstrap from zero, sync order, drift, canary promote and abort, rollback by `git revert`, a migration that can't get its lock, project guardrails and pruning. Two found real defects, both fixed and re-run: an aborted canary kept causing errors (web chart 0.3.0; errors now stop at the abort), and a database lock took the API out of service (API 1.1.2; 0 failed requests in the re-run). A third finding, rollbacks going through the canary steps, is next.
+- **Round 2 (Argo CD):** bootstrap from zero, sync order, drift, canary promote and abort, rollback by `git revert`, a migration that can't get its lock, project guardrails and pruning. Two found real defects, both fixed and re-run: an aborted canary kept causing errors (web chart 0.3.0; errors now stop at the abort), and a database lock took the API out of service (API 1.1.2; 0 failed requests in the re-run). Two more were fixed the same day: a rollback stopped at the canary pause (web chart 0.4.0 skips the steps when going back to an older version), and a chart-only release restarted every pod (web chart 0.4.1, API chart 0.2.3).
 
 ## Lab here, and the cloud equivalent
 
@@ -170,6 +170,7 @@ docs/adr/                    # decisions
 
 - [ADR 0001](docs/adr/0001-repository-layout-and-ownership.md): one repository per deployable service; the platform team owns the CI templates and the environments.
 - [ADR 0002](docs/adr/0002-environments-run-pinned-signed-artifacts.md): environments run pinned, published and signed artifacts.
+- [ADR 0003](docs/adr/0003-pull-based-gitops-with-argo-cd.md): Argo CD deploys everything from this repository (read-only access, app of apps, automated sync, project guardrails, one deployment path), and the web tier is released as a canary.
 
 ## Troubleshooting
 

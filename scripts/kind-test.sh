@@ -24,5 +24,5 @@ for _ in $(seq 30); do
   sleep 1
 done
 
-"$python" "$root/scripts/smoke_test.py" \
+"$python" "$root/smoke/smoke_test.py" \
   --web-url "http://127.0.0.1:$web_port" --api-url "http://127.0.0.1:$api_port" --write

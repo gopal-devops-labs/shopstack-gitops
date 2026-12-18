@@ -1,0 +1,37 @@
+# shopstack-web: the published, signed chart at a pinned version, in canary mode (Argo Rollouts),
+# with this environment's values, plus the post-deploy smoke gate (smoke/). Wave 2: after the API.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shopstack-web
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: shopstack
+  sources:
+    - repoURL: ghcr.io/gopal-devops-labs/charts
+      chart: shopstack-web
+      targetRevision: 0.2.0
+      helm:
+        releaseName: shopstack-web
+        valueFiles:
+          - $values/environments/kind/shopstack-web.values.yaml
+    - repoURL: git@github.com:gopal-devops-labs/shopstack-gitops.git
+      targetRevision: main
+      ref: values
+    - repoURL: git@github.com:gopal-devops-labs/shopstack-gitops.git
+      targetRevision: main
+      path: smoke
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shopstack
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 3
+      backoff: { duration: 10s, factor: 2, maxDuration: 2m }

@@ -1,0 +1,28 @@
+# The smoke gate may call the web tier and the API, nothing else (DNS comes from the namespace's
+# allow-dns policy). The API admits it through its ingressFrom value in environments/kind/.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smoke-gate
+  labels:
+    app.kubernetes.io/name: smoke-gate
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: smoke-gate
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shopstack-web
+              app.kubernetes.io/component: web
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: shopstack-api
+              app.kubernetes.io/component: api
+      ports:
+        - { protocol: TCP, port: 8000 }

@@ -1,4 +1,4 @@
-# Lint settings for scripts/smoke_test.py, the same rules as the service repos.
+# Lint settings for smoke/smoke_test.py, the same rules as the service repos.
 line-length = 120
 target-version = "py312"
 

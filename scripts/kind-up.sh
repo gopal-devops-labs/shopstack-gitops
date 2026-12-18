@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Create the ShopStack lab cluster and its platform pieces:
-# the 3-node kind cluster, metrics-server, the shopstack namespace with its
-# guardrails, the lab PostgreSQL and the lab Secrets. Safe to re-run.
+# Create the ShopStack lab cluster, up to the point where Argo CD can take over:
+# the 3-node kind cluster, metrics-server, the shopstack namespace and the lab
+# Secrets (not in Git). Everything else (guardrails, PostgreSQL, the services)
+# is deployed by Argo CD from this repo: `make argocd-up`. Safe to re-run.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,9 +34,6 @@ echo "applied  metrics-server ${ms_version}"
 
 kubectl apply -f "$root/platform/namespace.yaml" >/dev/null
 "$root/scripts/kind-secrets.sh"
-kubectl apply -f "$root/platform/" >/dev/null
-echo "applied  platform/"
 
 kubectl -n kube-system rollout status deployment/metrics-server --timeout=120s
-kubectl -n shopstack rollout status statefulset/postgres --timeout=180s
 kubectl get nodes

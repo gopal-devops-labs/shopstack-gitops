@@ -1,8 +1,9 @@
 # CI for the environment repo: every pull request and push to main.
-# Nothing reaches a cluster from here; this checks that what would be applied is
-# valid and secure: secret scan, workflow lint and ShellCheck (shared workflow),
-# Kubernetes schema validation and a misconfiguration gate on the platform
-# manifests, and lint of the end-to-end smoke test.
+# Nothing reaches a cluster from here (Argo CD pulls from main after the merge); this checks that
+# what Argo CD would apply is valid, secure and signed: secret scan, workflow lint and ShellCheck
+# (shared workflow), schema validation of every manifest including Argo CD and Argo Rollouts
+# resources, a misconfiguration gate, signature and digest checks of every pinned chart and image,
+# and lint of the smoke test.
 name: ci
 
 on:
@@ -23,6 +24,10 @@ env:
   KUBERNETES_VERSION: 1.37.0
   KUBECONFORM_VERSION: 0.8.0
   KUBECONFORM_SHA256: 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883
+  # JSON schemas for custom resources (Argo CD, Argo Rollouts), pinned by commit.
+  CRDS_CATALOG: https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af
+  HELM_VERSION: 4.3.2
+  HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
 
 jobs:
   hygiene:
@@ -48,17 +53,50 @@ jobs:
           tar -xzf "$kubeconform" kubeconform
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
 
-      - name: Schema check (kubeconform, strict)
-        run: kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" platform/ drills/client.yaml
+      - name: Render the smoke gate (kustomize)
+        run: kubectl kustomize smoke > smoke-rendered.yaml
+
+      - name: Schema check (kubeconform, strict; custom resources from the pinned CRDs catalog)
+        run: |
+          kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
+            -schema-location default \
+            -schema-location "$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
+            bootstrap/namespace.yaml bootstrap/projects.yaml bootstrap/root.yaml \
+            apps/ platform/ smoke-rendered.yaml drills/client.yaml
 
       - name: Misconfiguration gate (Trivy, MEDIUM and above fail the build)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: config
-          scan-ref: platform
+          scan-ref: .
+          skip-dirs: drills
           severity: MEDIUM,HIGH,CRITICAL
+          trivyignores: .trivyignore
           format: table
           exit-code: "1"
+
+  verify:
+    name: pinned charts and images (cosign signatures, digests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Helm (checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          helm="helm-v${HELM_VERSION}-linux-amd64.tar.gz"
+          curl -fsSLO "https://get.helm.sh/$helm"
+          printf '%s  %s\n' "$HELM_SHA256" "$helm" | sha256sum -c -
+          tar -xzf "$helm" --strip-components=1 linux-amd64/helm
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Verify every pinned chart and image
+        run: scripts/verify-pinned.sh kind
 
   lint:
     name: lint the smoke test (ruff)
@@ -74,5 +112,5 @@ jobs:
       - name: ruff (same version as the service repos)
         run: |
           python -m pip install ruff==0.17.5
-          ruff check --output-format github scripts/
-          ruff format --check scripts/
+          ruff check --output-format github smoke/
+          ruff format --check smoke/

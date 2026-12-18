@@ -1,0 +1,87 @@
+# AppProjects: what each group of Applications may deploy, from where, and to where.
+# Applied by scripts/argocd-up.sh (Argo CD's own setup isn't managed by Argo CD here).
+
+# The built-in project, locked: every Application must name one of the projects below.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: default
+  namespace: argocd
+spec:
+  description: Not used. Locked so every Application names a real project.
+  sourceRepos: []
+  destinations: []
+  clusterResourceWhitelist: []
+---
+# The root Application only creates Application objects in the argocd namespace.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: bootstrap
+  namespace: argocd
+spec:
+  description: The root Application (app of apps)
+  sourceRepos:
+    - git@github.com:gopal-devops-labs/shopstack-gitops.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: argocd
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: argoproj.io
+      kind: Application
+---
+# Platform team: namespace guardrails, the lab database, cluster add-ons.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: platform
+  namespace: argocd
+spec:
+  description: Platform pieces owned by the platform team
+  sourceRepos:
+    - git@github.com:gopal-devops-labs/shopstack-gitops.git
+    - ghcr.io/argoproj/argo-helm
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: shopstack
+    - server: https://kubernetes.default.svc
+      namespace: argo-rollouts
+  # Only the cluster-scoped kinds the add-ons need.
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+---
+# Service teams: only their published charts and this repo's environment values, only the
+# shopstack namespace, nothing cluster-scoped, and only the kinds the charts need. No Secrets,
+# Roles or RoleBindings: secrets and access are the platform's.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: shopstack
+  namespace: argocd
+spec:
+  description: ShopStack services (API and web)
+  sourceRepos:
+    - git@github.com:gopal-devops-labs/shopstack-gitops.git
+    - ghcr.io/gopal-devops-labs/charts
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: shopstack
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - { group: "", kind: ConfigMap }
+    - { group: "", kind: Service }
+    - { group: "", kind: ServiceAccount }
+    - { group: apps, kind: Deployment }
+    - { group: argoproj.io, kind: Rollout }
+    - { group: autoscaling, kind: HorizontalPodAutoscaler }
+    - { group: policy, kind: PodDisruptionBudget }
+    - { group: networking.k8s.io, kind: NetworkPolicy }
+    - { group: batch, kind: Job }

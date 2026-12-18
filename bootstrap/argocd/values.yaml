@@ -1,0 +1,59 @@
+# Argo CD for the kind lab: values for the argo-cd chart (version pinned in scripts/argocd-up.sh).
+# Only the components this lab uses, each with requests and limits, one replica each to fit a
+# laptop. Production runs the HA layout (several controller and repo-server replicas, Redis HA).
+
+# No single sign-on in the lab (README, "Out of scope"); people use the local admin account.
+dex:
+  enabled: false
+# No chat or paging integration in the lab.
+notifications:
+  enabled: false
+# Plain Application files, no generators.
+applicationSet:
+  replicas: 0
+
+configs:
+  params:
+    # TLS ends at `kubectl port-forward` on the laptop. A real install terminates TLS at the
+    # gateway or ingress in front of argocd-server.
+    server.insecure: true
+  cm:
+    # No web terminal into pods.
+    exec.enabled: false
+    statusbadge.enabled: false
+    # Argo CD doesn't assess the health of Application resources by default. The root
+    # Application needs it so its sync waves wait for each child to be healthy (platform, then
+    # the API, then web). From the Argo CD health documentation.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+  rbac:
+    # Anyone signed in who isn't admin can look but not change anything.
+    policy.default: role:readonly
+
+controller:
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 768Mi }
+repoServer:
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+server:
+  resources:
+    requests: { cpu: 50m, memory: 96Mi }
+    limits: { memory: 256Mi }
+redis:
+  resources:
+    requests: { cpu: 20m, memory: 32Mi }
+    limits: { memory: 128Mi }

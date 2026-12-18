@@ -9,10 +9,10 @@ An environment must be reproducible and auditable: anyone should be able to tell
 
 ## Decision
 
-- Environments install **published charts** from `oci://ghcr.io/gopal-devops-labs/charts`, at a **chart version pinned in this repository** (today in `scripts/kind-deploy.sh`, with Argo CD in each Application's `targetRevision`). Each chart pins its image by `appVersion`; an environment may override the image tag, never to `latest`.
+- Environments install **published charts** from `oci://ghcr.io/gopal-devops-labs/charts`, at a **chart version pinned in this repository** (each Argo CD Application's `targetRevision` in `apps/<environment>/`; before Argo CD, a deploy script). Each chart pins its image by `appVersion`; an environment may override the image tag, never to `latest`.
 - A version changes only through a pull request here, so the history of this repository is the deployment history.
-- Charts and images are **signed in CI with cosign keyless**, with the shared workflows in `shopstack-ci` as the only trusted signing identity. Today signatures are verified before deploying; an admission policy (Kyverno) will enforce it in the cluster.
-- Installing an unpublished chart from a local checkout (`API_CHART_DIR`, `WEB_CHART_DIR`) or unsigned local images (`IMAGES=local`) is allowed only on the laptop cluster, to test a change before it is released.
+- Charts and images are **signed in CI with cosign keyless**, with the shared workflows in `shopstack-ci` as the only trusted signing identity. Signatures are verified before a pull request can merge (CI, `make verify`); an admission policy (Kyverno) will enforce it in the cluster.
+- An unpublished chart or an unsigned local image is never deployed through this repository. A service team tests a chart change in its own repo (CI renders and scans it) or with `helm install` on a scratch cluster before releasing it.
 
 ## Consequences
 

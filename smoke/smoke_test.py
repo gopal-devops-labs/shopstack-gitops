@@ -4,8 +4,8 @@
 Uses only the Python standard library, so it runs anywhere Python 3 does: a
 laptop, a CI runner, a Kubernetes Job, an Ansible control node.
 
-    python scripts/smoke_test.py --web-url http://localhost:8080 --api-url http://localhost:8000
-    python scripts/smoke_test.py ... --write          # also places a real test order
+    python smoke/smoke_test.py --web-url http://localhost:8080 --api-url http://localhost:8000
+    python smoke/smoke_test.py ... --write          # also places a real test order
 
 Read-only by default, so it is safe to run against production after a deploy.
 Each service repo has its own smoke test for that service alone. This one checks

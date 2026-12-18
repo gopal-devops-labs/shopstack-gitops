@@ -1,0 +1,16 @@
+# Post-deploy smoke gate, part of the shopstack-web Application: after every sync, a PostSync
+# Job runs the end-to-end smoke test inside the cluster; if it fails, the sync is marked failed.
+# Read-only checks: the gate never writes data (no test orders in a real environment).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: shopstack
+resources:
+  - job.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: smoke-gate
+    files:
+      - smoke_test.py
+    options:
+      labels:
+        app.kubernetes.io/name: smoke-gate

@@ -1,0 +1,13 @@
+# Trivy misconfiguration findings accepted for this repo, with the reason.
+# Gate: MEDIUM and above (ci.yml). Review on every manifest change.
+
+# KSV-01010 "ConfigMap with sensitive content": a name-based guess on the smoke gate's
+# ConfigMap, which holds only the smoke test script (smoke/smoke_test.py). No secret is in
+# any ConfigMap here; gitleaks scans the repo.
+KSV-01010
+
+# KSV-0125 "Restrict container images to trusted registries": the images are
+# ghcr.io/gopal-devops-labs, our own registry; the cluster's admission policy (Kyverno)
+# only admits images signed by the shopstack-ci workflow, and scripts/verify-pinned.sh
+# checks those signatures before a merge.
+KSV-0125

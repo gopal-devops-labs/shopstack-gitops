@@ -1,0 +1,20 @@
+# The root Application ("app of apps"): creates every Application in apps/kind/. Adding a file
+# there adds a component; deleting it removes the component and what it deployed.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: root
+  namespace: argocd
+spec:
+  project: bootstrap
+  source:
+    repoURL: git@github.com:gopal-devops-labs/shopstack-gitops.git
+    targetRevision: main
+    path: apps/kind
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

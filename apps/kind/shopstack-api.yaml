@@ -1,0 +1,35 @@
+# shopstack-api: the published, signed chart at a pinned version, with this environment's values.
+# Wave 1: after the platform (the database must be up). The chart's migration Job runs as a
+# PreSync hook before any new pod; a failed migration stops the sync.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shopstack-api
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: shopstack
+  sources:
+    - repoURL: ghcr.io/gopal-devops-labs/charts
+      chart: shopstack-api
+      targetRevision: 0.2.1
+      helm:
+        releaseName: shopstack-api
+        valueFiles:
+          - $values/environments/kind/shopstack-api.values.yaml
+    - repoURL: git@github.com:gopal-devops-labs/shopstack-gitops.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shopstack
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    retry:
+      limit: 3
+      backoff: { duration: 10s, factor: 2, maxDuration: 2m }

@@ -1,6 +1,14 @@
 # shopstack-web settings for the kind lab environment.
-# The chart version this environment runs is pinned in scripts/kind-deploy.sh.
+# The chart version this environment runs is pinned in apps/kind/shopstack-web.yaml.
 config:
   environment: kind
 autoscaling:
+  # 4 pods so the first canary step is exactly one pod (25%).
+  minReplicas: 4
+  maxReplicas: 6
   scaleDownStabilizationSeconds: 60
+# Canary releases with Argo Rollouts: a new version goes to 1 of 4 pods, waits for
+# `kubectl argo rollouts promote` (or abort), then 50%, then everything. The steps are the chart's
+# defaults.
+rollout:
+  enabled: true

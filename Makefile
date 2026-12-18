@@ -1,23 +1,28 @@
 # shopstack-gitops: the lab environments. Run `make help` for the list.
-# Today: a 3-node kind cluster with the platform pieces, and both services
-# installed from their published, signed charts. Argo CD takes over next.
-
+# A 3-node kind cluster; Argo CD deploys everything else from this repo.
 PYTHON ?= python3
 
 .DEFAULT_GOAL := help
-.PHONY: help kind-up kind-secrets kind-deploy kind-test kind-status kind-down
+.PHONY: help kind-up kind-secrets argocd-up argocd-ui verify kind-test kind-status kind-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-13s %s\n", $$1, $$2}'
 
-kind-up: ## Create the cluster: metrics-server, namespace guardrails, Secrets, PostgreSQL
+kind-up: ## Create the cluster: metrics-server, the namespace and the lab Secrets
 	./scripts/kind-up.sh
 
 kind-secrets: ## Create the lab Secrets in the cluster once (never written to the repo)
 	./scripts/kind-secrets.sh
 
-kind-deploy: ## Verify signatures, then deploy API and web at the pinned chart versions
-	./scripts/kind-deploy.sh
+argocd-up: ## Install Argo CD and hand the cluster to Git (root Application)
+	./scripts/argocd-up.sh
+
+argocd-ui: ## Argo CD UI on http://localhost:8081 (prints the admin password first)
+	@kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo '  <- admin password'
+	kubectl -n argocd port-forward service/argocd-server 8081:80
+
+verify: ## Check signatures and digests of every pinned chart and image (CI runs this too)
+	./scripts/verify-pinned.sh
 
 kind-test: ## End-to-end smoke test through port-forwards (14 checks, places a test order)
 	PYTHON=$(PYTHON) ./scripts/kind-test.sh

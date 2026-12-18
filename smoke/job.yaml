@@ -1,0 +1,52 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: smoke-gate
+  labels:
+    app.kubernetes.io/name: smoke-gate
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: smoke-gate
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: smoke
+          # A signed image from the shared CI workflows (it has Python), so it passes the
+          # cluster's image policy like every other workload.
+          image: ghcr.io/gopal-devops-labs/shopstack-web:1.1.1
+          command:
+            - python
+            - /smoke/smoke_test.py
+            - --web-url=http://shopstack-web:8080
+            - --api-url=http://shopstack-api:8000
+          env:
+            - name: PYTHONDONTWRITEBYTECODE
+              value: "1"
+          resources:
+            requests: { cpu: 50m, memory: 48Mi }
+            limits: { cpu: 500m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - { name: smoke, mountPath: /smoke, readOnly: true }
+      volumes:
+        - name: smoke
+          configMap:
+            name: smoke-gate

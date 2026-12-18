@@ -69,7 +69,7 @@ spec:
       type: RuntimeDefault
   containers:
     - name: client
-      image: ghcr.io/gopal-devops-labs/shopstack-web:1.1.0
+      image: ghcr.io/gopal-devops-labs/shopstack-web:1.1.1
       command: ["sleep", "infinity"]
       resources:
         requests: { cpu: 100m, memory: 64Mi }

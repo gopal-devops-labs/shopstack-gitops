@@ -15,7 +15,7 @@ spec:
   sources:
     - repoURL: ghcr.io/gopal-devops-labs/charts
       chart: shopstack-api
-      targetRevision: 0.2.2
+      targetRevision: 0.2.3
       helm:
         releaseName: shopstack-api
         valueFiles:

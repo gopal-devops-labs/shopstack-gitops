@@ -4,7 +4,10 @@
 #     workflow, and the image the chart deploys (its appVersion, or image.tag in
 #     environments/<env>/) signed by the shared image workflow;
 #   - upstream charts that aren't signed: the digest must match the `chart-digest:` comment in
-#     the Application file, so a re-pushed version can't change what runs;
+#     the Application file, so a re-pushed version can't change what runs (OCI registries and
+#     HTTPS Helm repositories alike);
+#   - upstream controller images listed in `verify-image:` comments in the Application files,
+#     against their projects' own signing identities (keyless or a published public key);
 #   - images named in smoke/: signed by the shared image workflow.
 # Usage: scripts/verify-pinned.sh [environment]   (default: kind)
 set -euo pipefail
@@ -16,10 +19,14 @@ sign_issuer=https://token.actions.githubusercontent.com
 ci_identity='^https://github.com/gopal-devops-labs/shopstack-ci/\.github/workflows'
 
 # Anonymous pulls: the packages are public, and a stale registry login would only get in the way.
+# Helm also gets an empty repository list and cache, so the caller's Helm setup doesn't matter.
 anon="$(mktemp -d)"
 trap 'rm -rf "$anon"' EXIT
 echo '{}' >"$anon/config.json"
-registry() { DOCKER_CONFIG="$anon" "$@"; }
+registry() {
+  DOCKER_CONFIG="$anon" HELM_REPOSITORY_CONFIG="$anon/repositories.yaml" \
+    HELM_REPOSITORY_CACHE="$anon/helm-cache" "$@"
+}
 
 verify_image() {
   local image="$1"
@@ -40,9 +47,17 @@ chart_sources() {
 failed=0
 for app in "$root/apps/$env"/*.yaml; do
   while read -r repo chart version; do
-    meta="$(registry helm show chart "oci://$repo/$chart" --version "$version" 2>"$anon/err")" \
-      || { echo "chart $chart $version: not found in $repo" >&2; cat "$anon/err" >&2; failed=1; continue; }
-    digest="$(sed -n 's/^Digest: //p' "$anon/err")"
+    if [[ "$repo" == https://* ]]; then
+      # A classic Helm repository: the digest is the package file's SHA-256.
+      rm -f "$anon"/*.tgz
+      registry helm pull "$chart" --repo "$repo" --version "$version" -d "$anon" 2>"$anon/err" \
+        || { echo "chart $chart $version: not found in $repo" >&2; cat "$anon/err" >&2; failed=1; continue; }
+      digest="sha256:$(shasum -a 256 "$anon/$chart-$version.tgz" | cut -d' ' -f1)"
+    else
+      meta="$(registry helm show chart "oci://$repo/$chart" --version "$version" 2>"$anon/err")" \
+        || { echo "chart $chart $version: not found in $repo" >&2; cat "$anon/err" >&2; failed=1; continue; }
+      digest="$(sed -n 's/^Digest: //p' "$anon/err")"
+    fi
     if [[ "$repo" == "$our_charts" ]]; then
       if registry cosign verify "$repo/$chart@$digest" \
         --certificate-identity-regexp "$ci_identity/helm-chart\.yml@" \
@@ -66,6 +81,18 @@ for app in "$root/apps/$env"/*.yaml; do
       fi
     fi
   done < <(chart_sources "$app")
+
+  # verify-image: <image> keyless <identity regexp> <signature repository>
+  # verify-image: <image> key <public key file, from the repo root> <signature repository>
+  while read -r image mode who sigrepo; do
+    if [[ "$mode" == keyless ]]; then
+      ok() { COSIGN_REPOSITORY="$sigrepo" registry cosign verify "$image" \
+        --certificate-identity-regexp "$who" --certificate-oidc-issuer "$sign_issuer" >/dev/null 2>&1; }
+    else
+      ok() { COSIGN_REPOSITORY="$sigrepo" registry cosign verify "$image" --key "$root/$who" >/dev/null 2>&1; }
+    fi
+    if ok; then echo "verified image $image (upstream)"; else echo "image $image: signature NOT verified" >&2; failed=1; fi
+  done < <(sed -n 's/^# verify-image: //p' "$app")
 done
 
 while read -r image; do

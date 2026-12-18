@@ -1,0 +1,11 @@
+# Sealed Secrets' namespace, created by `make kind-up` so the sealing key can be loaded before the
+# controller starts. Argo CD then deploys the controller here (apps/kind/sealed-secrets.yaml).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sealed-secrets
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

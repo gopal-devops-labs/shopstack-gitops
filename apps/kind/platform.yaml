@@ -1,5 +1,6 @@
 # Namespace guardrails (Pod Security, quota, limits, default-deny network policy), the viewer
-# role and the lab PostgreSQL. Wave -2: before the services.
+# role, the lab PostgreSQL and its Secrets (SealedSecrets in platform/secrets/). Wave -2: after
+# the add-ons, before the services.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -15,6 +16,8 @@ spec:
     repoURL: git@github.com:gopal-devops-labs/shopstack-gitops.git
     targetRevision: main
     path: platform
+    directory:
+      recurse: true
   destination:
     server: https://kubernetes.default.svc
     namespace: shopstack

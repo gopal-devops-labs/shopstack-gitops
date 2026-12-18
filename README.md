@@ -16,6 +16,7 @@ kind cluster "shopstack" (Kubernetes v1.37.0)
 
 namespace argocd          Argo CD: watches this repo's main branch (read-only deploy key)
 namespace argo-rollouts   Argo Rollouts controller (canary releases)
+namespace sealed-secrets  Sealed Secrets controller (decrypts the SealedSecrets in platform/secrets/)
 
 namespace shopstack (Pod Security: restricted, default-deny network)
 ├── shopstack-web   4–6 pods   Rollout (canary), chart oci://ghcr.io/gopal-devops-labs/charts/shopstack-web
@@ -25,7 +26,7 @@ namespace shopstack (Pod Security: restricted, default-deny network)
 └── postgres-0      StatefulSet, 1 Gi volume (the platform's database, not a service's)
 ```
 
-Argo CD applies `apps/kind/` in waves: platform pieces and the Rollouts controller first, then the API (its migration runs before any new pod), then web.
+Argo CD applies `apps/kind/` in waves: the Sealed Secrets controller, then platform pieces and the Rollouts controller, then the API (its migration runs before any new pod), then web.
 
 Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 → PostgreSQL :5432, plus DNS.
 
@@ -39,10 +40,12 @@ Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 →
 | Helm | v4.3 | Installs Argo CD; Argo CD renders the service charts itself |
 | argocd CLI, kubectl-argo-rollouts | v3.6.6, v1.11.0 | Optional: status, promote and abort from the terminal |
 | cosign | v3.1 | `make verify` |
+| kubeseal | v0.41.2 | Only to seal or rotate a secret (`make seal-secrets`) |
 | Python | 3.12+ | The smoke test (standard library only) |
 
 ```bash
-make kind-up        # cluster, metrics-server, the namespace and the lab Secrets
+make sealing-key    # once per laptop: the Sealed Secrets key pair (private key stays in ~/.config/shopstack)
+make kind-up        # cluster, metrics-server, the namespace and the sealing key
 make argocd-up      # Argo CD, the repository credential, the projects and the root Application
 make kind-test      # end-to-end smoke test through port-forwards: 14 checks, places a test order
 make argocd-ui      # Argo CD UI on http://localhost:8081
@@ -51,6 +54,8 @@ make kind-down      # delete the cluster (database and Secrets included)
 ```
 
 `make argocd-up` needs the private half of this repo's read-only deploy key in `~/.ssh/shopstack-gitops-argocd` (or `ARGOCD_REPO_KEY`); it goes straight into a cluster Secret.
+
+`make kind-up` needs the Sealed Secrets private key that matches [`bootstrap/sealed-secrets/cert.pem`](bootstrap/sealed-secrets/cert.pem). On a new laptop, either restore it into `~/.config/shopstack/` from where it's backed up, or create a new pair with `make sealing-key` and re-seal the secrets with `make seal-secrets` (a pull request).
 
 Open the store: `kubectl -n shopstack port-forward svc/shopstack-web 8080:8080`, then <http://localhost:8080>.
 
@@ -83,7 +88,7 @@ The service charts assume these exist. Here this repo provides them; in the clou
 | LimitRange, ResourceQuota | [`platform/limits.yaml`](platform/limits.yaml) | A pod without limits gets defaults; the namespace can't take the whole cluster |
 | Default-deny NetworkPolicy | [`platform/networkpolicy-default.yaml`](platform/networkpolicy-default.yaml) | Each chart then opens only the traffic it needs |
 | Viewer RBAC | [`platform/rbac-viewer.yaml`](platform/rbac-viewer.yaml) | Developers can read pods, logs, Deployments and events; not Secrets, not changes, not exec |
-| Secrets | [`scripts/kind-secrets.sh`](scripts/kind-secrets.sh) | Random passwords created in the cluster once; never printed, never in git, not managed by Argo CD. Sealed Secrets replaces this |
+| Secrets | [`platform/secrets/`](platform/secrets/) | SealedSecrets: encrypted in Git, decrypted only by the Sealed Secrets controller in the cluster, deployed by Argo CD like everything else. Random values from `make seal-secrets`, never written to disk or printed |
 | PostgreSQL | [`platform/postgres.yaml`](platform/postgres.yaml) | Non-root, read-only root filesystem, password from a file, 1 Gi volume. One replica: not highly available |
 | metrics-server | Downloaded in `kind-up.sh`, SHA-256 checked | CPU metrics for the HPAs |
 | Environment values | [`environments/kind/`](environments/kind/) | Each service's settings for this environment |
@@ -101,7 +106,7 @@ Eighteen drills, in two rounds, broke the environment on purpose while a client 
 | --- | --- |
 | kind cluster from `clusters/kind/cluster.yaml` | Terraform: AKS ↔ EKS with node pools ↔ node groups |
 | PostgreSQL StatefulSet | Azure Database for PostgreSQL ↔ Amazon RDS, allowed by address range in the API chart |
-| `kind-secrets.sh` | Key Vault ↔ Secrets Manager, through External Secrets or the CSI driver |
+| Sealed Secrets, key in a local file | Key Vault ↔ Secrets Manager, through External Secrets or the CSI driver, with workload identity ↔ Pod Identity |
 | `port-forward` | Gateway API / ingress controller with TLS ↔ AWS Load Balancer Controller |
 | metrics-server | Built in on AKS ↔ an add-on on EKS |
 | kindnet NetworkPolicy | Azure CNI with Cilium or Azure NPM ↔ VPC CNI network policies |
@@ -156,7 +161,8 @@ This environment is a single-person lab on one laptop. The items below are left 
 
 ```text
 clusters/kind/cluster.yaml   # 1 control plane + 2 workers, node image pinned by digest
-bootstrap/                   # Argo CD values, the AppProjects and the root Application
+bootstrap/                   # Argo CD values, the AppProjects, the root Application, the sealing
+                             # certificate and upstream projects' signing keys
 apps/kind/                   # one Argo CD Application per component, with its pinned version
 platform/                    # what every namespace gets: guardrails, the lab PostgreSQL
 environments/kind/           # this environment's values for each service

@@ -1,12 +1,13 @@
 # Lab PostgreSQL: a single-replica StatefulSet with a
 # PersistentVolumeClaim on kind's local-path storage class. The platform owns the
-# database server; the API owns the schema (ADR 0003). In the cloud this is a
+# database server; the API owns the schema (shopstack-api ADR 0002). In the cloud this is a
 # managed database created by Terraform (Projects 3 and 4).
 #
 # It meets the `restricted` Pod Security level: it runs as the image's postgres
 # user (uid 70), with a read-only root filesystem and writable emptyDirs only for
 # the socket directory and /tmp. The password comes from the Secret
-# `shopstack-postgres`, created by scripts/kind-secrets.sh (never stored in Git).
+# `shopstack-postgres`, decrypted by Sealed Secrets from platform/secrets/. The image is pinned
+# by digest: the official image isn't signed, so the digest is what makes it immutable.
 apiVersion: v1
 kind: Service
 metadata:
@@ -56,7 +57,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: postgres
-          image: postgres:17-alpine
+          image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
           env:
             - { name: POSTGRES_USER, value: shopstack }
             - { name: POSTGRES_DB, value: shopstack }

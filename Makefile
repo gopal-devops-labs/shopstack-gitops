@@ -3,16 +3,19 @@
 PYTHON ?= python3
 
 .DEFAULT_GOAL := help
-.PHONY: help kind-up kind-secrets argocd-up argocd-ui verify kind-test kind-status kind-down
+.PHONY: help sealing-key seal-secrets kind-up argocd-up argocd-ui verify kind-test kind-status kind-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-13s %s\n", $$1, $$2}'
 
-kind-up: ## Create the cluster: metrics-server, the namespace and the lab Secrets
-	./scripts/kind-up.sh
+sealing-key: ## Create the Sealed Secrets key pair once (private key outside the repo)
+	./scripts/sealing-key.sh
 
-kind-secrets: ## Create the lab Secrets in the cluster once (never written to the repo)
-	./scripts/kind-secrets.sh
+seal-secrets: ## Write new SealedSecrets to platform/secrets/ (commit them via a pull request)
+	./scripts/seal-secrets.sh
+
+kind-up: ## Create the cluster: metrics-server, the namespace and the sealing key
+	./scripts/kind-up.sh
 
 argocd-up: ## Install Argo CD and hand the cluster to Git (root Application)
 	./scripts/argocd-up.sh

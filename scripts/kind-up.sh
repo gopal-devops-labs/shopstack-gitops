@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Create the ShopStack lab cluster, up to the point where Argo CD can take over:
-# the 3-node kind cluster, metrics-server, the shopstack namespace and the lab
-# Secrets (not in Git). Everything else (guardrails, PostgreSQL, the services)
-# is deployed by Argo CD from this repo: `make argocd-up`. Safe to re-run.
+# the 3-node kind cluster, metrics-server, the shopstack namespace and the Sealed
+# Secrets key (kept outside Git; `make sealing-key` creates it once). Everything
+# else, Secrets included, is deployed by Argo CD from this repo: `make argocd-up`.
+# Safe to re-run.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,7 +34,19 @@ kubectl apply -f "$tmp/metrics-server-kind.yaml" >/dev/null
 echo "applied  metrics-server ${ms_version}"
 
 kubectl apply -f "$root/platform/namespace.yaml" >/dev/null
-"$root/scripts/kind-secrets.sh"
+
+# The Sealed Secrets key, before the controller starts, so the SealedSecrets in Git decrypt here.
+# The private key goes from its file into the cluster through a pipe; it's never printed.
+key_dir="${SEALING_KEY_DIR:-$HOME/.config/shopstack}"
+[[ -f "$key_dir/sealed-secrets.key" ]] || { echo "no sealing key in $key_dir: run \`make sealing-key\`" >&2; exit 1; }
+cmp -s "$key_dir/sealed-secrets.crt" "$root/bootstrap/sealed-secrets/cert.pem" \
+  || { echo "bootstrap/sealed-secrets/cert.pem doesn't match the key in $key_dir" >&2; exit 1; }
+kubectl apply -f "$root/bootstrap/sealed-secrets/namespace.yaml" >/dev/null
+kubectl -n sealed-secrets create secret tls sealing-key \
+  --cert="$key_dir/sealed-secrets.crt" --key="$key_dir/sealed-secrets.key" --dry-run=client -o yaml \
+  | kubectl label --local -f - -o yaml sealedsecrets.bitnami.com/sealed-secrets-key=active \
+  | kubectl apply -f - >/dev/null
+echo "loaded   sealing key into sealed-secrets/sealing-key"
 
 kubectl -n kube-system rollout status deployment/metrics-server --timeout=120s
 kubectl get nodes

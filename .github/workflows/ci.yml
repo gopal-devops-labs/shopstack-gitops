@@ -62,6 +62,7 @@ jobs:
             -schema-location default \
             -schema-location "$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
             bootstrap/namespace.yaml bootstrap/projects.yaml bootstrap/root.yaml \
+            bootstrap/sealed-secrets/namespace.yaml \
             apps/ platform/ smoke-rendered.yaml drills/client.yaml
 
       - name: Misconfiguration gate (Trivy, MEDIUM and above fail the build)

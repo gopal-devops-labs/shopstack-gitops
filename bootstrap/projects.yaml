@@ -42,11 +42,14 @@ spec:
   sourceRepos:
     - git@github.com:gopal-devops-labs/shopstack-gitops.git
     - ghcr.io/argoproj/argo-helm
+    - https://bitnami.github.io/sealed-secrets
   destinations:
     - server: https://kubernetes.default.svc
       namespace: shopstack
     - server: https://kubernetes.default.svc
       namespace: argo-rollouts
+    - server: https://kubernetes.default.svc
+      namespace: sealed-secrets
   # Only the cluster-scoped kinds the add-ons need.
   clusterResourceWhitelist:
     - group: ""

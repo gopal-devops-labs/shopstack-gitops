@@ -33,7 +33,7 @@ Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 →
 
 | Tool | Version used | Notes |
 | --- | --- | --- |
-| Docker | Colima, 4 CPUs, 6 GiB | |
+| Docker | Colima, 4 CPUs, 6 GiB | The running environment uses about 2.9 GiB |
 | kind | v0.33.0 | The node image is pinned by digest in [`clusters/kind/cluster.yaml`](clusters/kind/cluster.yaml) |
 | kubectl | v1.37 | Within one minor version of the cluster |
 | Helm | v4.3 | Installs Argo CD; Argo CD renders the service charts itself |
@@ -90,7 +90,10 @@ The service charts assume these exist. Here this repo provides them; in the clou
 
 ## Failure drills
 
-Nine drills broke the environment on purpose while a client measured what users saw: pod deletion, node drain, load-driven autoscaling, a failing migration, a bad image tag, root and privileged pods, a pod reaching the database, RBAC, and losing the database pod. All nine passed; one found and fixed pods piling onto one node after a restart. Method, numbers and findings: [drills/README.md](drills/README.md).
+Eighteen drills, in two rounds, broke the environment on purpose while a client measured what users saw. Method, numbers and findings: [drills/README.md](drills/README.md).
+
+- **Round 1 (Helm installs):** pod deletion, node drain, load-driven autoscaling, a failing migration, a bad image tag, root and privileged pods, a pod reaching the database, RBAC, and losing the database pod. All nine passed; one found pods piling onto one node after a restart (fixed).
+- **Round 2 (Argo CD):** bootstrap from zero, sync order, drift, canary promote and abort, rollback by `git revert`, a migration that can't get its lock, project guardrails and pruning. Two found real defects, both fixed and re-run: an aborted canary kept causing errors (web chart 0.3.0; errors now stop at the abort), and a database lock took the API out of service (API 1.1.2; 0 failed requests in the re-run). A third finding, rollbacks going through the canary steps, is next.
 
 ## Lab here, and the cloud equivalent
 

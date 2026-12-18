@@ -2,8 +2,6 @@
 # The chart version this environment runs is pinned in apps/kind/shopstack-web.yaml.
 config:
   environment: kind
-  # Abort drill: a wrong API address. The pods stay Ready (readiness ignores the API) but every page fails.
-  apiBaseUrl: http://shopstack-api-wrong:8000
 autoscaling:
   # 4 pods so the first canary step is exactly one pod (25%).
   minReplicas: 4

@@ -4,7 +4,7 @@ The platform team's environment repository for ShopStack, a small three-tier sto
 
 > **About this project:** a personal lab project by Gopal Sudarsanam, built with AI pair-programming (Claude Code). I made the architecture and platform decisions, and I review, test and run every change myself.
 
-It runs a 3-node Kubernetes cluster on a laptop (kind). **Argo CD, inside the cluster, deploys everything from this repo:** a merged pull request is the only way to change what runs. No pipeline or laptop holds deployment credentials, rollback is `git revert`, and manual changes in the cluster are undone automatically. The web tier is released as a **canary** with Argo Rollouts.
+It runs a 3-node Kubernetes cluster on a laptop (kind). **Argo CD, inside the cluster, deploys everything from this repo:** a merged pull request is the only way to change what runs. No pipeline or laptop holds deployment credentials, rollback is `git revert`, and manual changes in the cluster are undone automatically. Secrets are in Git too, **encrypted** (Sealed Secrets). **Admission policies** (Kyverno) refuse any image in the namespace that isn't ours and signed by the shared pipeline. The web tier is released as a **canary** with Argo Rollouts.
 
 ## What runs where
 
@@ -17,8 +17,9 @@ kind cluster "shopstack" (Kubernetes v1.37.0)
 namespace argocd          Argo CD: watches this repo's main branch (read-only deploy key)
 namespace argo-rollouts   Argo Rollouts controller (canary releases)
 namespace sealed-secrets  Sealed Secrets controller (decrypts the SealedSecrets in platform/secrets/)
+namespace kyverno         Kyverno: admission controller (3 replicas) and reports controller
 
-namespace shopstack (Pod Security: restricted, default-deny network)
+namespace shopstack (Pod Security: restricted, default-deny network, admission policies)
 ├── shopstack-web   4–6 pods   Rollout (canary), chart oci://ghcr.io/gopal-devops-labs/charts/shopstack-web
 │                              + smoke-gate Job after every sync (read-only end-to-end checks)
 ├── shopstack-api   2–4 pods   chart oci://ghcr.io/gopal-devops-labs/charts/shopstack-api
@@ -26,7 +27,7 @@ namespace shopstack (Pod Security: restricted, default-deny network)
 └── postgres-0      StatefulSet, 1 Gi volume (the platform's database, not a service's)
 ```
 
-Argo CD applies `apps/kind/` in waves: the Sealed Secrets controller, then platform pieces and the Rollouts controller, then the API (its migration runs before any new pod), then web.
+Argo CD applies `apps/kind/` in waves: the AppProjects, then the Sealed Secrets and Kyverno controllers, then the platform pieces (admission policies first, ready before anything else starts) and the Rollouts controller, then the API (its migration runs before any new pod), then web.
 
 Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 → PostgreSQL :5432, plus DNS.
 
@@ -34,7 +35,7 @@ Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 →
 
 | Tool | Version used | Notes |
 | --- | --- | --- |
-| Docker | Colima, 4 CPUs, 6 GiB | The running environment uses about 2.9 GiB |
+| Docker | Colima, 4 CPUs, 8 GiB | The running environment uses about 4 GiB |
 | kind | v0.33.0 | The node image is pinned by digest in [`clusters/kind/cluster.yaml`](clusters/kind/cluster.yaml) |
 | kubectl | v1.37 | Within one minor version of the cluster |
 | Helm | v4.3 | Installs Argo CD; Argo CD renders the service charts itself |
@@ -69,13 +70,21 @@ Every change is a pull request to `main`; Argo CD applies it after the merge.
 | Change a setting | `environments/kind/<service>.values.yaml` |
 | Roll back | `git revert` the change. A web rollback to an older version skips the canary steps |
 | Promote or abort a web canary | `kubectl argo rollouts promote shopstack-web -n shopstack` (or `abort`), or the Argo CD UI |
+| Change what a group of Applications may deploy | `bootstrap/projects.yaml` (the AppProjects; Argo CD applies them) |
+| Rotate the API admin key | `make rotate-admin-key`, commit through a pull request; after the sync, `kubectl -n shopstack rollout restart deployment shopstack-api` (the API reads the key at startup) |
 | Stop changes during an incident (break-glass) | Turn off auto-sync for the Application in Argo CD, fix, then turn it back on |
 
 ## Supply-chain controls
 
 - **Pinned versions.** Each Application pins its chart version; each chart pins its image by `appVersion`; there is no `latest`. Promotion and rollback are reviewed one-line changes.
-- **Signatures and digests checked before merge.** `make verify` (and CI on every pull request) checks each of our charts and images with cosign against the only trusted signing identity, the shared CI workflows (`gopal-devops-labs/shopstack-ci`). Upstream charts that aren't signed (Argo CD, Argo Rollouts) are pinned by digest and checked against it. An admission policy (Kyverno) will enforce the signature rule inside the cluster.
-- **Least privilege for Argo CD.** It reads this repo with a read-only deploy key. AppProjects limit what each group of Applications may deploy: the service projects can use only their charts and this repo, only the `shopstack` namespace, and can't create Secrets, Roles or anything cluster-wide. The built-in `default` project is locked.
+- **Signatures and digests checked before merge.** `make verify` (and CI on every pull request) checks each of our charts and images with cosign against the only trusted signing identity: a released version (`vN` tag) of the shared CI workflows (`gopal-devops-labs/shopstack-ci`). Upstream charts that aren't signed (Argo CD, Argo Rollouts, Sealed Secrets, Kyverno) are pinned by digest and checked against it; the Sealed Secrets and Kyverno controller images are pinned by digest and checked against their projects' own signatures.
+- **Signatures enforced in the cluster.** Two Kyverno policies in [`platform/policies/`](platform/policies/), `Enforce` and fail closed:
+  - `signed-images`: every image of ours, in containers and init containers, needs the same signature `make verify` checks.
+  - `image-sources`: only our registry, or the official PostgreSQL image pinned by digest; a version tag or digest is required, and `latest` is refused.
+
+  A refused release fails the Argo CD sync with the policy's message (see Troubleshooting). If Kyverno is down, new pods in `shopstack` are refused and running pods keep serving. Policy reports (`kubectl get policyreport -n shopstack`) show pass or fail per pod and controller.
+- **Secrets in Git, encrypted.** SealedSecrets (strict scope: each decrypts only under its own name and namespace) go through pull requests like everything else. The sealing private key never enters Git: it lives in `~/.config/shopstack/` and the cluster.
+- **Least privilege for Argo CD.** It reads this repo with a read-only deploy key. AppProjects, themselves kept in sync by Argo CD, limit what each group of Applications may deploy: the service projects can use only their charts and this repo, only the `shopstack` namespace, and can't create Secrets, SealedSecrets, admission policies, Roles or anything cluster-wide. The built-in `default` project is locked.
 - **Checked in CI.** Every pull request runs a secret scan of the full history, workflow lint, ShellCheck, schema validation of every manifest including the Argo CD and Rollouts resources (kubeconform), a Trivy misconfiguration gate, the signature checks, and lint of the smoke test.
 
 ## The platform pieces
@@ -88,17 +97,20 @@ The service charts assume these exist. Here this repo provides them; in the clou
 | LimitRange, ResourceQuota | [`platform/limits.yaml`](platform/limits.yaml) | A pod without limits gets defaults; the namespace can't take the whole cluster |
 | Default-deny NetworkPolicy | [`platform/networkpolicy-default.yaml`](platform/networkpolicy-default.yaml) | Each chart then opens only the traffic it needs |
 | Viewer RBAC | [`platform/rbac-viewer.yaml`](platform/rbac-viewer.yaml) | Developers can read pods, logs, Deployments and events; not Secrets, not changes, not exec |
-| Secrets | [`platform/secrets/`](platform/secrets/) | SealedSecrets: encrypted in Git, decrypted only by the Sealed Secrets controller in the cluster, deployed by Argo CD like everything else. Random values from `make seal-secrets`, never written to disk or printed |
+| Admission policies | [`platform/policies/`](platform/policies/) | Only signed images of ours, or PostgreSQL pinned by digest; no `latest`. Enforced by Kyverno, fail closed |
+| Secrets | [`platform/secrets/`](platform/secrets/) | SealedSecrets: encrypted in Git, decrypted only by the Sealed Secrets controller in the cluster, deployed by Argo CD like everything else. Random values from `make seal-secrets` (new environment) or `make rotate-admin-key`, never written to disk or printed |
 | PostgreSQL | [`platform/postgres.yaml`](platform/postgres.yaml) | Non-root, read-only root filesystem, password from a file, 1 Gi volume. One replica: not highly available |
 | metrics-server | Downloaded in `kind-up.sh`, SHA-256 checked | CPU metrics for the HPAs |
 | Environment values | [`environments/kind/`](environments/kind/) | Each service's settings for this environment |
 
 ## Failure drills
 
-Eighteen drills, in two rounds, broke the environment on purpose while a client measured what users saw. Method, numbers and findings: [drills/README.md](drills/README.md).
+Twenty-seven drills, in three rounds, broke the environment on purpose while a client measured what users saw. Method, numbers and findings: [drills/README.md](drills/README.md).
 
 - **Round 1 (Helm installs):** pod deletion, node drain, load-driven autoscaling, a failing migration, a bad image tag, root and privileged pods, a pod reaching the database, RBAC, and losing the database pod. All nine passed; one found pods piling onto one node after a restart (fixed).
 - **Round 2 (Argo CD):** bootstrap from zero, sync order, drift, canary promote and abort, rollback by `git revert`, a migration that can't get its lock, project guardrails and pruning. Two found real defects, both fixed and re-run: an aborted canary kept causing errors (web chart 0.3.0; errors now stop at the abort), and a database lock took the API out of service (API 1.1.2; 0 failed requests in the re-run). Two more were fixed the same day: a rollback stopped at the canary pause (web chart 0.4.0 skips the steps when going back to an older version), and a chart-only release restarted every pod (web chart 0.4.1, API chart 0.2.3).
+
+- **Round 3 (secrets and admission policies):** bootstrap with sealed secrets, unsigned and foreign images, admission time, the policy engine failing, a wrong sealing key, guardrails, secret rotation and a plaintext check. All nine passed in the end. One found that Kyverno failed open when it stopped cleanly (it deletes its webhooks on the way out; fixed with three replicas), and one that re-sealing could have replaced a running database's password (now refused without an explicit flag).
 
 ## Lab here, and the cloud equivalent
 
@@ -107,6 +119,8 @@ Eighteen drills, in two rounds, broke the environment on purpose while a client 
 | kind cluster from `clusters/kind/cluster.yaml` | Terraform: AKS ↔ EKS with node pools ↔ node groups |
 | PostgreSQL StatefulSet | Azure Database for PostgreSQL ↔ Amazon RDS, allowed by address range in the API chart |
 | Sealed Secrets, key in a local file | Key Vault ↔ Secrets Manager, through External Secrets or the CSI driver, with workload identity ↔ Pod Identity |
+| Kyverno policies, cosign keyless signatures | Azure Policy for AKS with Image Integrity (Ratify), Notation signatures from Key Vault ↔ Kyverno or Gatekeeper with Ratify, AWS Signer; or Kyverno on either |
+| Policy reports | Azure Policy compliance and Defender for Containers ↔ Security Hub, or Kyverno reports sent to the SIEM |
 | `port-forward` | Gateway API / ingress controller with TLS ↔ AWS Load Balancer Controller |
 | metrics-server | Built in on AKS ↔ an add-on on EKS |
 | kindnet NetworkPolicy | Azure CNI with Cilium or Azure NPM ↔ VPC CNI network policies |
@@ -157,6 +171,21 @@ This environment is a single-person lab on one laptop. The items below are left 
 - **Regulated enterprise practice:** stateful services use expand-and-contract database migrations, feature flags around new behavior, error rates measured per version, and small first steps. They need a plan for data the canary wrote: aborting a canary rolls back code, not the schema or the data.
 - **Here:** only the stateless web tier gets a canary. The API uses a rolling update, and its migrations stay backward compatible, so the old and new versions can run side by side.
 
+### 9. A cloud secret store, and managed sealing keys
+
+- **Regulated enterprise practice:** secrets live in a managed store (Key Vault ↔ Secrets Manager) with access policies, audit logs and automatic rotation; workloads read them through External Secrets or the CSI driver with workload identity ↔ Pod Identity. Any encryption key is HSM- or KMS-backed, rotated on a schedule, and access to it is logged and reviewed.
+- **Here:** Sealed Secrets with one key pair for every lab cluster, kept in a local file (mode 600) and loaded into the cluster at bootstrap, with no rotation schedule. Whoever holds that file can read every secret in Git. Rotation of the admin key is manual (a pull request and an API restart); the database password can only change with a new environment.
+
+### 10. Organization-wide admission policies and an exceptions process
+
+- **Regulated enterprise practice:** cluster-wide policies cover every namespace, system ones included, so the platform's own images (Argo CD, the policy engine, Kubernetes add-ons) are verified too. New policies start in audit mode, reports go to the SIEM, and a reviewed exceptions process grants time-limited waivers. Images are referenced by digest, so what was verified is exactly what runs.
+- **Here:** namespaced policies for `shopstack` only, enforced from the start (every image here was already signed and pinned). The platform's own images are checked in CI, not at admission. Our images are referenced by version tag: a tag re-pushed between admission and the image pull would run unchecked. No exceptions process.
+
+### 11. Runtime security
+
+- **Regulated enterprise practice:** runtime threat detection (Falco ↔ Defender for Containers ↔ GuardDuty EKS Runtime Monitoring) watches running containers for unexpected processes, file changes and network connections, and running images are re-scanned as new vulnerabilities are published.
+- **Here:** images are scanned when they're built (Trivy in the service pipelines), and admission checks what starts. Nothing watches containers after they start.
+
 ## Layout
 
 ```text
@@ -164,7 +193,8 @@ clusters/kind/cluster.yaml   # 1 control plane + 2 workers, node image pinned by
 bootstrap/                   # Argo CD values, the AppProjects, the root Application, the sealing
                              # certificate and upstream projects' signing keys
 apps/kind/                   # one Argo CD Application per component, with its pinned version
-platform/                    # what every namespace gets: guardrails, the lab PostgreSQL
+platform/                    # what every namespace gets: guardrails, admission policies,
+                             # sealed secrets, the lab PostgreSQL
 environments/kind/           # this environment's values for each service
 smoke/                       # the post-deploy smoke gate and the end-to-end smoke test
 drills/                      # drill client and results
@@ -177,6 +207,7 @@ docs/adr/                    # decisions
 - [ADR 0001](docs/adr/0001-repository-layout-and-ownership.md): one repository per deployable service; the platform team owns the CI templates and the environments.
 - [ADR 0002](docs/adr/0002-environments-run-pinned-signed-artifacts.md): environments run pinned, published and signed artifacts.
 - [ADR 0003](docs/adr/0003-pull-based-gitops-with-argo-cd.md): Argo CD deploys everything from this repository (read-only access, app of apps, automated sync, project guardrails, one deployment path), and the web tier is released as a canary.
+- [ADR 0004](docs/adr/0004-secrets-in-git-and-admission-policies.md): secrets are sealed in Git, and admission policies enforce signed images in the cluster.
 
 ## Troubleshooting
 
@@ -188,6 +219,10 @@ docs/adr/                    # decisions
 | A new pod's first request times out | The NetworkPolicy for a brand-new pod is programmed a moment after it starts. App pods aren't Ready that early. |
 | All replicas on one worker after a drain | Kubernetes doesn't move running pods back after `uncordon`. `kubectl -n shopstack rollout restart deploy/shopstack-api` and `kubectl argo rollouts restart shopstack-web -n shopstack` spread them again. |
 | The API sync fails in PreSync | The migration Job failed; the sync stopped before any new pod and the old pods kept serving. `kubectl -n shopstack logs job/shopstack-api-migrate`. |
+| A sync fails with `admission webhook ... denied the request: Policy signed-images failed` (or `image-sources`) | The image isn't ours and signed by a released version of the shared image workflow, or it breaks the source and tag rules. Don't work around the policy: publish the image through the service pipeline and pin that version. `kubectl get policyreport -n shopstack` shows what passed. |
+| New `shopstack` pods are refused with `failed calling webhook ... kyverno` | Kyverno isn't answering, and the policies fail closed. Running pods keep serving. `kubectl -n kyverno get pods`; with three replicas it usually recovers on its own. |
+| A SealedSecret shows `ErrUnsealFailed` (`kubectl -n shopstack get events`) | It was sealed with another key. The existing Secret is left as it was. Re-seal with this repo's certificate (`make rotate-admin-key`, or `make seal-secrets NEW_ENVIRONMENT=1` for a new environment), or restore the matching private key. |
+| `make seal-secrets` refuses to run | The environment's Secrets already exist, and new values would change the database password. To rotate the admin key: `make rotate-admin-key`. |
 | HPA shows `cpu: <unknown>` | metrics-server needs about a minute after pods start; check `kubectl top pods -n shopstack`. |
 | Pods `Pending` with a quota message | The ResourceQuota is full (20 pods, 3 CPU requested). `kubectl describe quota -n shopstack`. |
 

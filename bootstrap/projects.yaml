@@ -46,6 +46,7 @@ spec:
     - git@github.com:gopal-devops-labs/shopstack-gitops.git
     - ghcr.io/argoproj/argo-helm
     - https://bitnami.github.io/sealed-secrets
+    - ghcr.io/kyverno/charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: shopstack
@@ -53,6 +54,8 @@ spec:
       namespace: argo-rollouts
     - server: https://kubernetes.default.svc
       namespace: sealed-secrets
+    - server: https://kubernetes.default.svc
+      namespace: kyverno
   # Only the cluster-scoped kinds the add-ons need.
   clusterResourceWhitelist:
     - group: ""

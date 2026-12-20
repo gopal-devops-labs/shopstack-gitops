@@ -1,0 +1,79 @@
+# Kyverno: admission policies for the shopstack namespace (platform/policies/). Wave -3: the
+# policies (wave -2) need its CRDs, and its webhook must be ready before the workloads (wave 0+).
+# Only the admission and reports controllers run: the policies only validate at admission, and the
+# reports are the audit evidence. The chart isn't signed; CI checks that this version still has
+# the digest recorded below, and each image's keyless cosign signature from Kyverno's release
+# workflow. The images are pinned by digest in the values.
+# chart-digest: sha256:290ff54d4b7d015ce2ffe5be84b60e2db5a59d8c5dcea772a8f6e32475c2eba2
+# verify-image: reg.kyverno.io/kyverno/kyverno:v1.20.0@sha256:9de49c5416ea536f00a205527197ac048abdf32c5a75d633cd9afff8928f359d keyless ^https://github\.com/kyverno/kyverno/\.github/workflows/release-publish\.yaml@refs/tags/v1\.20\.0$ ghcr.io/kyverno/signatures
+# verify-image: reg.kyverno.io/kyverno/kyvernopre:v1.20.0@sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b keyless ^https://github\.com/kyverno/kyverno/\.github/workflows/release-publish\.yaml@refs/tags/v1\.20\.0$ ghcr.io/kyverno/signatures
+# verify-image: reg.kyverno.io/kyverno/reports-controller:v1.20.0@sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03 keyless ^https://github\.com/kyverno/kyverno/\.github/workflows/release-publish\.yaml@refs/tags/v1\.20\.0$ ghcr.io/kyverno/signatures
+# verify-image: ghcr.io/kyverno/readiness-checker:v1.20.0@sha256:6079a30d75fe7ba868a5a7e5dfa71ee92a3a8bae97adcea1c8cfb1009280ee6c keyless ^https://github\.com/kyverno/kyverno/\.github/workflows/release-publish\.yaml@refs/tags/v1\.20\.0$ ghcr.io/kyverno/signatures
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kyverno
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: ghcr.io/kyverno/charts
+    chart: kyverno
+    targetRevision: 3.10.0
+    helm:
+      valuesObject:
+        admissionController:
+          replicas: 1
+          initContainer:
+            image:
+              tag: v1.20.0@sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b
+          container:
+            image:
+              tag: v1.20.0@sha256:9de49c5416ea536f00a205527197ac048abdf32c5a75d633cd9afff8928f359d
+        reportsController:
+          replicas: 1
+          image:
+            tag: v1.20.0@sha256:f54e3cc106fadb1a615d0ec11c42f741f51d3580a5f70dfbe7bd7ec58864ef03
+        # Background and cleanup controllers serve mutate-existing, generate and cleanup policies,
+        # which this lab doesn't use.
+        backgroundController:
+          enabled: false
+        cleanupController:
+          enabled: false
+        # Removes Kyverno's webhooks if the Application is deleted, so a fail-closed webhook can't
+        # outlive the controller that answers it.
+        webhooksCleanup:
+          image:
+            tag: v1.20.0@sha256:6079a30d75fe7ba868a5a7e5dfa71ee92a3a8bae97adcea1c8cfb1009280ee6c
+        # Helm test pods: Argo CD doesn't run them, but they're pinned like everything else.
+        test:
+          image:
+            tag: v1.20.0@sha256:6079a30d75fe7ba868a5a7e5dfa71ee92a3a8bae97adcea1c8cfb1009280ee6c
+        # Helm upgrade hooks. Under Argo CD they'd run as Jobs on every sync. Both deal with older
+        # Kyverno releases' objects, which this cluster never had; the platform project is the
+        # only way policies get in.
+        upgrade:
+          legacyPolicyCheck:
+            enabled: false
+        crds:
+          migration:
+            enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+    syncOptions:
+      - CreateNamespace=true
+      # The CRDs are too large for client-side apply's last-applied annotation.
+      - ServerSideApply=true

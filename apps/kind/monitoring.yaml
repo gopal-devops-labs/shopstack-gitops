@@ -34,12 +34,6 @@ spec:
       helm:
         valuesObject:
           fullnameOverride: kps
-          # Installed in two steps, so the cluster isn't asked to start everything at once (the
-          # first attempt starved the VM of CPU): CRDs and the operator first, then the rest.
-          # The step-2 switches are the `enabled: false` lines below (kubelet, Prometheus,
-          # Alertmanager, Grafana) and this one.
-          kubeStateMetrics:
-            enabled: false
           crds:
             enabled: true
             upgradeJob:
@@ -68,7 +62,7 @@ spec:
           windowsMonitoring:
             enabled: false
           kubelet:
-            enabled: false
+            enabled: true
             serviceMonitor:
               probes: false
               resource: false
@@ -88,7 +82,6 @@ spec:
               requests: { cpu: 20m, memory: 48Mi }
               limits: { memory: 128Mi }
           prometheus:
-            enabled: false
             prometheusSpec:
               replicas: 1
               image:
@@ -115,7 +108,6 @@ spec:
                     resources:
                       requests: { storage: 2Gi }
           alertmanager:
-            enabled: false
             # Every alert goes to the in-cluster receiver (monitoring/alert-receiver.yaml), which
             # logs it; in production this is PagerDuty, Opsgenie or Teams.
             config:
@@ -149,7 +141,6 @@ spec:
               requests: { cpu: 10m, memory: 48Mi }
               limits: { memory: 128Mi }
           grafana:
-            enabled: false
             fullnameOverride: grafana
             # Only the dashboards in monitoring/dashboards/, loaded by the sidecar.
             defaultDashboardsEnabled: false

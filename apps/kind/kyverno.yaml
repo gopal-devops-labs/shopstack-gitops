@@ -1,6 +1,6 @@
 # Kyverno: admission policies for the shopstack namespace (platform/policies/). Wave -3: the
 # policies (wave -2) need its CRDs, and its webhook must be ready before the workloads (wave 0+).
-# Only the admission and reports controllers run: the policies only validate at admission, and the
+# Only the admission (3 replicas) and reports controllers run: the policies only validate at admission, and the
 # reports are the audit evidence. The chart isn't signed; CI checks that this version still has
 # the digest recorded below, and each image's keyless cosign signature from Kyverno's release
 # workflow. The images are pinned by digest in the values.
@@ -27,7 +27,12 @@ spec:
     helm:
       valuesObject:
         admissionController:
-          replicas: 1
+          # Three replicas, Kyverno's minimum for high availability, spread across nodes (the
+          # chart's anti-affinity) with a PodDisruptionBudget (added by the chart when replicas > 1).
+          # Needed for fail-closed: a terminating Kyverno pod removes the webhooks on its way out,
+          # so with one replica a restart or node drain leaves shopstack unchecked until it's back
+          # (failure drills, round 3). About 45 MiB each.
+          replicas: 3
           initContainer:
             image:
               tag: v1.20.0@sha256:339067e083430e0c97007541bef9cfdbac89bee13f7228772c77ae8aead14b8b

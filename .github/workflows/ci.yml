@@ -63,7 +63,7 @@ jobs:
             -schema-location "$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
             bootstrap/namespace.yaml bootstrap/projects.yaml bootstrap/root.yaml \
             bootstrap/sealed-secrets/namespace.yaml \
-            apps/ platform/ smoke-rendered.yaml drills/client.yaml
+            apps/ platform/ monitoring/ smoke-rendered.yaml drills/client.yaml
 
       - name: Misconfiguration gate (Trivy, MEDIUM and above fail the build)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0

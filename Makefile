@@ -3,7 +3,7 @@
 PYTHON ?= python3
 
 .DEFAULT_GOAL := help
-.PHONY: help sealing-key seal-secrets rotate-admin-key kind-up argocd-up argocd-ui verify kind-test kind-status kind-down
+.PHONY: help sealing-key seal-secrets rotate-admin-key rotate-grafana-admin kind-up argocd-up argocd-ui grafana-ui prometheus-ui verify kind-test kind-status kind-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-13s %s\n", $$1, $$2}'
@@ -17,6 +17,9 @@ seal-secrets: ## New SealedSecrets for a new environment (NEW_ENVIRONMENT=1 repl
 rotate-admin-key: ## Re-seal only the API admin key (commit via a pull request, then restart the API)
 	./scripts/seal-secrets.sh admin_api_key
 
+rotate-grafana-admin: ## New Grafana admin password (pull request, then `kubectl -n monitoring rollout restart deploy/grafana`)
+	./scripts/seal-secrets.sh grafana_admin
+
 kind-up: ## Create the cluster: metrics-server, the namespace and the sealing key
 	./scripts/kind-up.sh
 
@@ -26,6 +29,13 @@ argocd-up: ## Install Argo CD and hand the cluster to Git (root Application)
 argocd-ui: ## Argo CD UI on http://localhost:8081 (prints the admin password first)
 	@kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo '  <- admin password'
 	kubectl -n argocd port-forward service/argocd-server 8081:80
+
+grafana-ui: ## Grafana on http://localhost:3000 (prints the admin password first)
+	@kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d; echo '  <- Grafana admin password (user admin)'
+	kubectl -n monitoring port-forward service/grafana 3000:80
+
+prometheus-ui: ## Prometheus on http://localhost:9090
+	kubectl -n monitoring port-forward service/kps-prometheus 9090:9090
 
 verify: ## Check signatures and digests of every pinned chart and image (CI runs this too)
 	./scripts/verify-pinned.sh

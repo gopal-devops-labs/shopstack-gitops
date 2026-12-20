@@ -85,14 +85,17 @@ for app in "$root/apps/$env"/*.yaml; do
     fi
   done < <(chart_sources "$app")
 
-  # verify-image: <image> keyless <identity regexp> <signature repository>
+  # verify-image: <image> keyless <identity regexp> <signature repository> [OIDC issuer]
   # verify-image: <image> key <public key file, from the repo root> <signature repository>
-  while read -r image mode who sigrepo; do
+  # A signature repository of "-" means the signatures are stored next to the image.
+  while read -r image mode who sigrepo issuer; do
+    sigenv=()
+    [[ "$sigrepo" != - ]] && sigenv=(env "COSIGN_REPOSITORY=$sigrepo")
     if [[ "$mode" == keyless ]]; then
-      ok() { COSIGN_REPOSITORY="$sigrepo" registry cosign verify "$image" \
-        --certificate-identity-regexp "$who" --certificate-oidc-issuer "$sign_issuer" >/dev/null 2>&1; }
+      ok() { registry ${sigenv[@]+"${sigenv[@]}"} cosign verify "$image" \
+        --certificate-identity-regexp "$who" --certificate-oidc-issuer "${issuer:-$sign_issuer}" >/dev/null 2>&1; }
     else
-      ok() { COSIGN_REPOSITORY="$sigrepo" registry cosign verify "$image" --key "$root/$who" >/dev/null 2>&1; }
+      ok() { registry ${sigenv[@]+"${sigenv[@]}"} cosign verify "$image" --key "$root/$who" >/dev/null 2>&1; }
     fi
     if ok; then echo "verified image $image (upstream)"; else echo "image $image: signature NOT verified" >&2; failed=1; fi
   done < <(sed -n 's/^# verify-image: //p' "$app")
@@ -100,6 +103,6 @@ done
 
 while read -r image; do
   verify_image "$image" || failed=1
-done < <(grep -h -o 'ghcr.io/gopal-devops-labs/[a-z-]*:[A-Za-z0-9._-]*' "$root"/smoke/*.yaml | sort -u)
+done < <(grep -h -o 'ghcr.io/gopal-devops-labs/[a-z-]*:[A-Za-z0-9._-]*' "$root"/smoke/*.yaml "$root"/monitoring/*.yaml | sort -u)
 
 exit "$failed"

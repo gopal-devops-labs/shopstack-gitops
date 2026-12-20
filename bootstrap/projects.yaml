@@ -47,6 +47,7 @@ spec:
     - ghcr.io/argoproj/argo-helm
     - https://bitnami.github.io/sealed-secrets
     - ghcr.io/kyverno/charts
+    - ghcr.io/prometheus-community/charts
   destinations:
     - server: https://kubernetes.default.svc
       namespace: shopstack
@@ -56,6 +57,8 @@ spec:
       namespace: sealed-secrets
     - server: https://kubernetes.default.svc
       namespace: kyverno
+    - server: https://kubernetes.default.svc
+      namespace: monitoring
   # Only the cluster-scoped kinds the add-ons need.
   clusterResourceWhitelist:
     - group: ""

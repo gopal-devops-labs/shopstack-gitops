@@ -10,16 +10,19 @@
 #                                   new values for a running environment break the API's database
 #                                   login. Refuses to overwrite existing files without --replace.
 #   seal-secrets.sh admin_api_key   rotate the API admin key only (then restart the API pods)
+#   seal-secrets.sh grafana_admin   new Grafana admin password (Grafana reads it at startup)
 #
-# Secrets (namespace shopstack, scope strict: each only decrypts under its own name):
-#   shopstack-postgres   password        PostgreSQL password for the `shopstack` role
-#   shopstack-api        database_url    connection string with that password
-#                        admin_api_key   API admin key
+# Secrets (scope strict: each only decrypts under its own name and namespace):
+#   shopstack/shopstack-postgres   password        PostgreSQL password for the `shopstack` role
+#   shopstack/shopstack-api        database_url    connection string with that password
+#                                  admin_api_key   API admin key
+#   monitoring/grafana-admin       admin-user, admin-password   Grafana's admin account
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cert="$root/bootstrap/sealed-secrets/cert.pem"
 out="$root/platform/secrets"
+monitoring="$root/monitoring"
 ns=shopstack
 
 [[ -f "$cert" ]] || { echo "no $cert: run \`make sealing-key\` first" >&2; exit 1; }
@@ -30,7 +33,7 @@ random() { openssl rand -base64 96 | LC_ALL=C tr -dc 'a-zA-Z0-9' | cut -c "1-$1"
 # A Secret manifest on stdout. Values are alphanumeric (or a URL built from them): safe unquoted.
 secret() {
   local name="$1"; shift
-  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  namespace: %s\ntype: Opaque\nstringData:\n' "$name" "$ns"
+  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  namespace: %s\ntype: Opaque\nstringData:\n' "$name" "${secret_ns:-$ns}"
   local pair
   for pair in "$@"; do
     printf '  %s: "%s"\n' "${pair%%=*}" "${pair#*=}"
@@ -59,6 +62,12 @@ case "${1:-}" in
         "database_url=postgresql://shopstack:${password}@postgres:5432/shopstack" \
         "admin_api_key=$(random 40)" | seal; } >"$out/shopstack-api.yaml"
     echo "sealed   platform/secrets/shopstack-postgres.yaml, platform/secrets/shopstack-api.yaml"
+    "$0" grafana_admin
+    ;;
+  grafana_admin)
+    { header; secret_ns=monitoring secret grafana-admin "admin-user=admin" "admin-password=$(random 32)" | seal; } \
+      >"$monitoring/grafana-admin.yaml"
+    echo "sealed   monitoring/grafana-admin.yaml"
     ;;
   admin_api_key)
     secret shopstack-api "admin_api_key=$(random 40)" | seal --merge-into "$out/shopstack-api.yaml"
@@ -68,7 +77,7 @@ case "${1:-}" in
     echo "sealed   new admin_api_key into platform/secrets/shopstack-api.yaml"
     ;;
   *)
-    echo "usage: $0 all [--replace] | admin_api_key" >&2
+    echo "usage: $0 all [--replace] | admin_api_key | grafana_admin" >&2
     echo "(the database password can't be rotated by re-sealing alone: the role's password must change too)" >&2
     exit 2
     ;;

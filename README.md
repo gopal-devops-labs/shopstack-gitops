@@ -40,7 +40,7 @@ Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 →
 | Helm | v4.3 | Installs Argo CD; Argo CD renders the service charts itself |
 | argocd CLI, kubectl-argo-rollouts | v3.6.6, v1.11.0 | Optional: status, promote and abort from the terminal |
 | cosign | v3.1 | `make verify` |
-| kubeseal | v0.41.2 | Only to seal or rotate a secret (`make seal-secrets`) |
+| kubeseal | v0.41.2 | Only to seal or rotate a secret (`make seal-secrets`, `make rotate-admin-key`) |
 | Python | 3.12+ | The smoke test (standard library only) |
 
 ```bash
@@ -55,7 +55,7 @@ make kind-down      # delete the cluster (database and Secrets included)
 
 `make argocd-up` needs the private half of this repo's read-only deploy key in `~/.ssh/shopstack-gitops-argocd` (or `ARGOCD_REPO_KEY`); it goes straight into a cluster Secret.
 
-`make kind-up` needs the Sealed Secrets private key that matches [`bootstrap/sealed-secrets/cert.pem`](bootstrap/sealed-secrets/cert.pem). On a new laptop, either restore it into `~/.config/shopstack/` from where it's backed up, or create a new pair with `make sealing-key` and re-seal the secrets with `make seal-secrets` (a pull request).
+`make kind-up` needs the Sealed Secrets private key that matches [`bootstrap/sealed-secrets/cert.pem`](bootstrap/sealed-secrets/cert.pem). On a new laptop, either restore it into `~/.config/shopstack/` from where it's backed up, or create a new pair with `make sealing-key` and re-seal the secrets with `make seal-secrets NEW_ENVIRONMENT=1` (a pull request; the new cluster starts with an empty database).
 
 Open the store: `kubectl -n shopstack port-forward svc/shopstack-web 8080:8080`, then <http://localhost:8080>.
 

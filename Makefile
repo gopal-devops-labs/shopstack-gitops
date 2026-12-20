@@ -3,7 +3,7 @@
 PYTHON ?= python3
 
 .DEFAULT_GOAL := help
-.PHONY: help sealing-key seal-secrets kind-up argocd-up argocd-ui verify kind-test kind-status kind-down
+.PHONY: help sealing-key seal-secrets rotate-admin-key kind-up argocd-up argocd-ui verify kind-test kind-status kind-down
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-13s %s\n", $$1, $$2}'
@@ -11,8 +11,11 @@ help: ## Show this help
 sealing-key: ## Create the Sealed Secrets key pair once (private key outside the repo)
 	./scripts/sealing-key.sh
 
-seal-secrets: ## Write new SealedSecrets to platform/secrets/ (commit them via a pull request)
-	./scripts/seal-secrets.sh
+seal-secrets: ## New SealedSecrets for a new environment (NEW_ENVIRONMENT=1 replaces existing ones)
+	./scripts/seal-secrets.sh all $(if $(NEW_ENVIRONMENT),--replace)
+
+rotate-admin-key: ## Re-seal only the API admin key (commit via a pull request, then restart the API)
+	./scripts/seal-secrets.sh admin_api_key
 
 kind-up: ## Create the cluster: metrics-server, the namespace and the sealing key
 	./scripts/kind-up.sh

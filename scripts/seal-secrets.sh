@@ -5,8 +5,10 @@
 #
 # Values are random and exist only in this script's pipes: never written to disk or printed.
 #
-#   seal-secrets.sh                 every Secret, new values (for a new environment: PostgreSQL
-#                                   takes its password only when its volume is first created)
+#   seal-secrets.sh all [--replace] every Secret, new values, for a new environment only. PostgreSQL
+#                                   takes its password only when its volume is first created, so
+#                                   new values for a running environment break the API's database
+#                                   login. Refuses to overwrite existing files without --replace.
 #   seal-secrets.sh admin_api_key   rotate the API admin key only (then restart the API pods)
 #
 # Secrets (namespace shopstack, scope strict: each only decrypts under its own name):
@@ -42,8 +44,15 @@ header() {
   printf '# run the script again (never edit the ciphertext). Decrypted only by the cluster'"'"'s controller.\n'
 }
 
-case "${1:-all}" in
+case "${1:-}" in
   all)
+    if [[ -e "$out/shopstack-postgres.yaml" && "${2:-}" != --replace ]]; then
+      echo "platform/secrets/ already has this environment's Secrets. New values would change the" >&2
+      echo "database password, which a running PostgreSQL doesn't pick up (the API loses its login)." >&2
+      echo "To rotate the admin key: make rotate-admin-key. For a new environment (new cluster):" >&2
+      echo "make seal-secrets NEW_ENVIRONMENT=1" >&2
+      exit 1
+    fi
     password="$(random 32)"
     { header; secret shopstack-postgres "password=$password" | seal; } >"$out/shopstack-postgres.yaml"
     { header; secret shopstack-api \
@@ -53,10 +62,13 @@ case "${1:-all}" in
     ;;
   admin_api_key)
     secret shopstack-api "admin_api_key=$(random 40)" | seal --merge-into "$out/shopstack-api.yaml"
+    # kubeseal rewrites the file without its comments: put the header back.
+    { header; grep -v '^#' "$out/shopstack-api.yaml"; } >"$out/shopstack-api.yaml.new"
+    mv "$out/shopstack-api.yaml.new" "$out/shopstack-api.yaml"
     echo "sealed   new admin_api_key into platform/secrets/shopstack-api.yaml"
     ;;
   *)
-    echo "usage: $0 [admin_api_key]" >&2
+    echo "usage: $0 all [--replace] | admin_api_key" >&2
     echo "(the database password can't be rotated by re-sealing alone: the role's password must change too)" >&2
     exit 2
     ;;

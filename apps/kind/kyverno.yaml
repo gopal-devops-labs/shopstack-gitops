@@ -16,8 +16,13 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "-3"
+  # The chart's webhook cleanup is a Helm pre-delete hook, which Argo CD runs as a PreDelete hook and
+  # tracks with the two pre-delete finalizers. They're listed here because Argo CD adds them anyway;
+  # without them the root Application reports this one as out of sync.
   finalizers:
     - resources-finalizer.argocd.argoproj.io
+    - pre-delete-finalizer.argocd.argoproj.io
+    - pre-delete-finalizer.argocd.argoproj.io/cleanup
 spec:
   project: platform
   source:

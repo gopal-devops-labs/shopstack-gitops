@@ -1,5 +1,6 @@
 # AppProjects: what each group of Applications may deploy, from where, and to where.
-# Applied by scripts/argocd-up.sh (Argo CD's own setup isn't managed by Argo CD here).
+# Applied once by scripts/argocd-up.sh on a new cluster, then kept in sync by Argo CD
+# (apps/kind/projects.yaml): change them through a pull request like anything else.
 
 # The built-in project, locked: every Application must name one of the projects below.
 apiVersion: argoproj.io/v1alpha1
@@ -20,7 +21,7 @@ metadata:
   name: bootstrap
   namespace: argocd
 spec:
-  description: The root Application (app of apps)
+  description: The root Application (app of apps) and the AppProjects themselves
   sourceRepos:
     - git@github.com:gopal-devops-labs/shopstack-gitops.git
   destinations:
@@ -30,6 +31,8 @@ spec:
   namespaceResourceWhitelist:
     - group: argoproj.io
       kind: Application
+    - group: argoproj.io
+      kind: AppProject
 ---
 # Platform team: namespace guardrails, the lab database, cluster add-ons.
 apiVersion: argoproj.io/v1alpha1

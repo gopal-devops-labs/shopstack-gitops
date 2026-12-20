@@ -1,0 +1,36 @@
+# Admission check: where images in the shopstack namespace may come from, and how they're named.
+#   - ShopStack's own images (ghcr.io/gopal-devops-labs/...), which signed-images.yaml also checks;
+#   - the official PostgreSQL image, only pinned by digest (it isn't signed, so the digest is what
+#     makes it immutable).
+#   - Every image needs a version tag or a digest; `latest` and untagged images are refused.
+# Fail closed, and platform-owned, like signed-images.yaml.
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedValidatingPolicy
+metadata:
+  name: image-sources
+  namespace: shopstack
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: images
+      expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([])
+        + object.spec.?ephemeralContainers.orValue([])).map(c, c.image)
+  validations:
+    - expression: >-
+        variables.images.all(i, i.startsWith('ghcr.io/gopal-devops-labs/')
+        || i.matches('^(docker\\.io/(library/)?)?postgres:[^@]+@sha256:[a-f0-9]{64}$'))
+      message: "images must come from ghcr.io/gopal-devops-labs, or be the official postgres image pinned by digest"
+    - expression: >-
+        variables.images.all(i, i.contains('@sha256:')
+        || (i.split('/')[size(i.split('/')) - 1].contains(':') && !i.endsWith(':latest')))
+      message: "images need a version tag or a digest; 'latest' isn't allowed"

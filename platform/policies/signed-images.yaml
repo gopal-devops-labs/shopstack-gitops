@@ -1,0 +1,52 @@
+# Admission check: every ShopStack image in the shopstack namespace must carry a keyless cosign
+# signature from the shared image workflow (shopstack-ci, container-image.yml), run from a released
+# version tag, never a branch. It's the same identity `make verify` checks before merge, so a
+# release can't reach the cluster unsigned, re-tagged to an unsigned image, or signed elsewhere.
+#
+# Fail closed: if Kyverno can't answer, new pods here are refused (running pods keep serving). Pods,
+# and through Kyverno's autogen their Deployments, ReplicaSets, StatefulSets and Jobs, so a refused
+# release fails the Argo CD sync with this message instead of a ReplicaSet quietly not scaling.
+#
+# Images are checked as referenced (by version tag), and not rewritten to digests: Argo CD would see
+# its objects changed. The gap is that a tag re-pushed between admission and the image pull would
+# run unchecked; enterprise practice is to reference images by digest in the chart values.
+# Platform-owned: the shopstack project can't create or change Kyverno policies.
+apiVersion: policies.kyverno.io/v1
+kind: NamespacedImageValidatingPolicy
+metadata:
+  name: signed-images
+  namespace: shopstack
+  annotations:
+    # Before the workloads, and ready (webhook configured) before the next wave starts.
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchImageReferences:
+    - glob: "ghcr.io/gopal-devops-labs/*"
+  validationConfigurations:
+    # Validate only; don't rewrite tags to digests (Argo CD would report drift).
+    mutateDigest: false
+    verifyDigest: false
+    # A matching image that no validation checked is refused, not let through.
+    required: true
+  attestors:
+    - name: shopstackci
+      cosign:
+        keyless:
+          identities:
+            - issuer: https://token.actions.githubusercontent.com
+              subjectRegExp: '^https://github\.com/gopal-devops-labs/shopstack-ci/\.github/workflows/container-image\.yml@refs/tags/v[0-9]+$'
+        ctlog:
+          url: https://rekor.sigstore.dev
+  validations:
+    - expression: >-
+        (images.containers + images.?initContainers.orValue([]))
+        .map(image, verifyImageSignatures(image, [attestors.shopstackci])).all(e, e > 0)
+      message: "images must be signed by a released version of the shopstack-ci image workflow"

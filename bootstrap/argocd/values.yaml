@@ -37,6 +37,26 @@ configs:
         end
       end
       return hs
+    # Kyverno policies: healthy only once Kyverno reports them ready (webhook configured), so the
+    # wave after them doesn't start while pods could still be admitted unchecked.
+    resource.customizations.health.policies.kyverno.io_NamespacedImageValidatingPolicy: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = "Waiting for Kyverno to configure the policy's webhook"
+      if obj.status ~= nil and obj.status.conditionStatus ~= nil and obj.status.conditionStatus.ready == true then
+        hs.status = "Healthy"
+        hs.message = "Policy ready"
+      end
+      return hs
+    resource.customizations.health.policies.kyverno.io_NamespacedValidatingPolicy: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = "Waiting for Kyverno to configure the policy's webhook"
+      if obj.status ~= nil and obj.status.conditionStatus ~= nil and obj.status.conditionStatus.ready == true then
+        hs.status = "Healthy"
+        hs.message = "Policy ready"
+      end
+      return hs
   rbac:
     # Anyone signed in who isn't admin can look but not change anything.
     policy.default: role:readonly

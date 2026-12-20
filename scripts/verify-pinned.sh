@@ -16,7 +16,10 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 env="${1:-kind}"
 our_charts=ghcr.io/gopal-devops-labs/charts
 sign_issuer=https://token.actions.githubusercontent.com
-ci_identity='^https://github.com/gopal-devops-labs/shopstack-ci/\.github/workflows'
+# Signed only by a released version (vN tag) of the shared workflows, never a branch. The admission
+# policy (platform/policies/signed-images.yaml) requires the same identity for images.
+ci_identity='^https://github\.com/gopal-devops-labs/shopstack-ci/\.github/workflows'
+release_ref='@refs/tags/v[0-9]+$'
 
 # Anonymous pulls: the packages are public, and a stale registry login would only get in the way.
 # Helm also gets an empty repository list and cache, so the caller's Helm setup doesn't matter.
@@ -31,7 +34,7 @@ registry() {
 verify_image() {
   local image="$1"
   registry cosign verify "$image" \
-    --certificate-identity-regexp "$ci_identity/container-image\.yml@" \
+    --certificate-identity-regexp "$ci_identity/container-image\.yml$release_ref" \
     --certificate-oidc-issuer "$sign_issuer" >/dev/null 2>&1 \
     || { echo "image $image: signature NOT verified" >&2; return 1; }
   echo "verified image $image"
@@ -60,7 +63,7 @@ for app in "$root/apps/$env"/*.yaml; do
     fi
     if [[ "$repo" == "$our_charts" ]]; then
       if registry cosign verify "$repo/$chart@$digest" \
-        --certificate-identity-regexp "$ci_identity/helm-chart\.yml@" \
+        --certificate-identity-regexp "$ci_identity/helm-chart\.yml$release_ref" \
         --certificate-oidc-issuer "$sign_issuer" >/dev/null 2>&1; then
         echo "verified chart $chart $version (${digest:0:19})"
       else

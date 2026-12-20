@@ -161,6 +161,10 @@ spec:
               analytics: { reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false }
               auth.anonymous: { enabled: false }
               users: { allow_sign_up: false }
+              # Grafana 12+ downloads and starts a default set of plugins from grafana.com at
+              # startup (unpinned, unverified code, and it pinned the VM's CPU). Only the built-in
+              # Prometheus data source is used here.
+              plugins: { preinstall_disabled: true }
             sidecar:
               image:
                 sha: 50fd64ea92f7b1091c221f5185db7566ef27e39e63277ff14cec5c1bed3b41c9

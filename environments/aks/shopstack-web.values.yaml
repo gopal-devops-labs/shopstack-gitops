@@ -7,11 +7,21 @@ autoscaling:
   minReplicas: 4
   maxReplicas: 6
   scaleDownStabilizationSeconds: 60
-# Canary releases with Argo Rollouts: a new version goes to 1 of 4 pods, waits for
-# `kubectl argo rollouts promote` (or abort), then 50%, then everything. Going back to one of the
-# last 2 revisions (a `git revert`) skips the steps. Both are the chart's defaults.
+# Canary releases with Argo Rollouts: a new version goes to 1 of 4 pods, then the platform's
+# canary-health analysis (platform/analysis-canary-health.yaml) judges that pod's own error ratio
+# and p95 latency for about 4 minutes: pass continues to 50% and then everything, fail aborts,
+# too little traffic pauses for `kubectl argo rollouts promote` (or abort). Going back to one of the
+# last 2 revisions (a `git revert`) skips the steps (the chart's default).
 rollout:
   enabled: true
+  steps:
+    - setWeight: 25
+    - analysis:
+        templates:
+          - templateName: canary-health
+    - setWeight: 50
+    - pause:
+        duration: 60s
 # Prometheus scrapes /metrics through the chart's ServiceMonitor (the monitoring stack runs here).
 metrics:
   serviceMonitor:

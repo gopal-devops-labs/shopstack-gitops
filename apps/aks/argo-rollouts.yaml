@@ -21,6 +21,12 @@ spec:
       valuesObject:
         controller:
           replicas: 1
+          # Controller metrics (rollout phase, analysis results) for Prometheus: the
+          # ShopStackCanaryAborted alert.
+          metrics:
+            enabled: true
+            serviceMonitor:
+              enabled: true
           resources:
             requests: { cpu: 50m, memory: 64Mi }
             limits: { memory: 256Mi }

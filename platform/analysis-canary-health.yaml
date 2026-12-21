@@ -1,0 +1,77 @@
+# The canary check the platform offers every service using Argo Rollouts: after the first canary
+# step, judge the new revision by its own pods' metrics, not the whole service's.
+#   - error ratio: share of the canary's requests answered with a 5xx;
+#   - p95 latency of the canary's requests.
+# Both need at least `min-requests` canary requests in the window. Fewer gives -1, which matches
+# neither condition: the measurement is inconclusive and the Rollout pauses for a person, as before.
+# A query that fails (Prometheus down or unreachable) is an error, never a pass: after 2 errors the
+# analysis fails and the Rollout aborts.
+#
+# The service's chart passes service, namespace and canary-hash (the new revision's pod-template
+# hash, a label on its metrics); the thresholds have defaults a service can override in its values.
+# Prometheus admits the Rollouts controller through monitoring/networkpolicy.yaml.
+apiVersion: argoproj.io/v1alpha1
+kind: AnalysisTemplate
+metadata:
+  name: canary-health
+  namespace: shopstack
+  annotations:
+    # Same sync wave as the Rollouts controller that brings the CRD: apply without a dry run, retry
+    # until the CRD exists.
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  args:
+    - name: service
+    - name: namespace
+    - name: canary-hash
+    - name: max-error-ratio
+      value: "0.01"
+    - name: max-p95-seconds
+      value: "0.5"
+    - name: min-requests
+      value: "30"
+    - name: prometheus
+      value: http://kps-prometheus.monitoring.svc:9090
+  metrics:
+    - name: error-ratio
+      initialDelay: 1m
+      interval: 1m
+      count: 3
+      failureLimit: 0
+      inconclusiveLimit: 0
+      consecutiveErrorLimit: 2
+      successCondition: "result[0] >= 0 && result[0] <= {{args.max-error-ratio}}"
+      failureCondition: "result[0] > {{args.max-error-ratio}}"
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          timeout: 10
+          query: |
+            (
+              (sum(rate(http_requests_total{namespace="{{args.namespace}}", service="{{args.service}}", rollouts_pod_template_hash="{{args.canary-hash}}", status=~"5.."}[2m])) or on() vector(0))
+              /
+              sum(rate(http_requests_total{namespace="{{args.namespace}}", service="{{args.service}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[2m]))
+            )
+            and on()
+            sum(increase(http_requests_total{namespace="{{args.namespace}}", service="{{args.service}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[2m])) >= {{args.min-requests}}
+            or on() vector(-1)
+    - name: p95-latency
+      initialDelay: 1m
+      interval: 1m
+      count: 3
+      failureLimit: 0
+      inconclusiveLimit: 0
+      consecutiveErrorLimit: 2
+      successCondition: "result[0] >= 0 && result[0] <= {{args.max-p95-seconds}}"
+      failureCondition: "result[0] > {{args.max-p95-seconds}}"
+      provider:
+        prometheus:
+          address: "{{args.prometheus}}"
+          timeout: 10
+          query: |
+            histogram_quantile(0.95,
+              sum by (le) (rate(http_request_duration_seconds_bucket{namespace="{{args.namespace}}", service="{{args.service}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[2m]))
+            )
+            and on()
+            sum(increase(http_requests_total{namespace="{{args.namespace}}", service="{{args.service}}", rollouts_pod_template_hash="{{args.canary-hash}}"}[2m])) >= {{args.min-requests}}
+            or on() vector(-1)

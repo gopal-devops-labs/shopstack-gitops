@@ -1,4 +1,4 @@
-# ShopStack alert rules: a short list of symptoms a user would notice, plus two causes that need a
+# ShopStack alert rules: a short list of symptoms a user would notice, plus three causes that need a
 # person. Each alert has a severity, a summary and a runbook. Alertmanager sends every alert to the
 # in-cluster receiver (apps/aks/monitoring.yaml); in production, `page` goes to the on-call rota and
 # `ticket` to the team's queue. CI checks the rules and runs their unit tests (rules-test.yaml) with
@@ -81,3 +81,14 @@ spec:
           annotations:
             summary: "{{ $labels.pod }} ({{ $labels.container }}) restarted {{ $value | humanize }} times in 15 minutes"
             runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackpodrestarting
+
+        # A canary was aborted (by the analysis or a person): the Rollout is Degraded and runs the
+        # old version until the change is reverted or fixed in Git. Metric from the Rollouts controller.
+        - alert: ShopStackCanaryAborted
+          expr: max by (name) (rollout_info{name=~"shopstack-.*", phase="Degraded"}) == 1
+          for: 1m
+          labels:
+            severity: ticket
+          annotations:
+            summary: "{{ $labels.name }}: the canary was aborted; the stable version still serves"
+            runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackcanaryaborted

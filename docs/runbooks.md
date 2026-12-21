@@ -57,3 +57,13 @@ Severity: `page` means users are affected now; `ticket` means it needs a person 
 - Why: `kubectl -n shopstack describe pod <pod>` (last state: `OOMKilled`, exit code, failed probes); `kubectl -n shopstack logs <pod> --previous`.
 - `OOMKilled`: the memory limit is too low for the load; raise it through the service's values.
 - Liveness probe failures: the process hangs or the node is overloaded (`kubectl top nodes`).
+
+## ShopStackCanaryAborted
+
+**What:** a Rollout's canary was aborted, by the automated analysis or by a person. All pods run the previous (stable) version, and the Rollout shows `Degraded` until Git changes.
+
+**Check:**
+- Why: `kubectl argo rollouts get rollout <name> -n shopstack` shows the failed step; `kubectl -n shopstack get analysisrun` and `kubectl -n shopstack describe analysisrun <run>` show each measurement (error ratio, p95) and the threshold it broke.
+- The canary revision on the "ShopStack service health" dashboard, "Web canary" row.
+
+**Fix:** `git revert` the version or settings change through a pull request; Argo CD syncs it and the Rollout returns to Healthy. Don't retry the same version without a fix.

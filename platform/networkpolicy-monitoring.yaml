@@ -1,0 +1,47 @@
+# Prometheus (monitoring namespace) may scrape each service's metrics, on the service's own port
+# only. Everything else in shopstack stays behind the default-deny policy; the services' charts
+# keep deciding who may call them. One policy per service, so removing a service removes its rule.
+# Harmless where no monitoring stack runs (kind): nothing matches the source.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-api
+  namespace: shopstack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: shopstack-api
+      app.kubernetes.io/component: api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - { protocol: TCP, port: 8000 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-web
+  namespace: shopstack
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: shopstack-web
+      app.kubernetes.io/component: web
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: prometheus
+      ports:
+        - { protocol: TCP, port: 8080 }

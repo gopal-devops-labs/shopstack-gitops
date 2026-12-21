@@ -12,3 +12,8 @@ autoscaling:
 # last 2 revisions (a `git revert`) skips the steps. Both are the chart's defaults.
 rollout:
   enabled: true
+# Prometheus scrapes /metrics through the chart's ServiceMonitor (the monitoring stack runs here).
+metrics:
+  serviceMonitor:
+    enabled: true
+    interval: 30s

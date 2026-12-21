@@ -30,6 +30,9 @@ env:
   HELM_VERSION: 4.3.2
   HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
   TF_VERSION: 1.17.0
+  # promtool, from the same Prometheus release the cluster runs (apps/aks/monitoring.yaml).
+  PROMETHEUS_VERSION: 3.17.0
+  PROMETHEUS_SHA256: 9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
   TFLINT_VERSION: v0.66.0
 
 jobs:
@@ -78,6 +81,27 @@ jobs:
           trivyignores: .trivyignore
           format: table
           exit-code: "1"
+
+  alerts:
+    name: alert rules (promtool check and unit tests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install promtool (checksum verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          tarball="prometheus-${PROMETHEUS_VERSION}.linux-amd64.tar.gz"
+          curl -fsSLO "https://github.com/prometheus/prometheus/releases/download/v${PROMETHEUS_VERSION}/$tarball"
+          printf '%s  %s\n' "$PROMETHEUS_SHA256" "$tarball" | sha256sum -c -
+          tar -xzf "$tarball" --strip-components=1 "prometheus-${PROMETHEUS_VERSION}.linux-amd64/promtool"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+
+      - name: Check the rules and run their tests
+        run: scripts/check-rules.sh
 
   terraform:
     name: terraform (fmt, validate, tflint)

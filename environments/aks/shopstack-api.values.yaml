@@ -17,3 +17,8 @@ networkPolicy:
     - podSelector:
         matchLabels:
           app.kubernetes.io/name: smoke-gate
+# Prometheus scrapes /metrics through the chart's ServiceMonitor (the monitoring stack runs here).
+metrics:
+  serviceMonitor:
+    enabled: true
+    interval: 30s

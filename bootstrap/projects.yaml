@@ -97,3 +97,5 @@ spec:
     - { group: policy, kind: PodDisruptionBudget }
     - { group: networking.k8s.io, kind: NetworkPolicy }
     - { group: batch, kind: Job }
+    # The charts' optional scrape config (Prometheus Operator); it only selects the service's own pods.
+    - { group: monitoring.coreos.com, kind: ServiceMonitor }

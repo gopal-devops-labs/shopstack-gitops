@@ -1,0 +1,83 @@
+# ShopStack alert rules: a short list of symptoms a user would notice, plus two causes that need a
+# person. Each alert has a severity, a summary and a runbook. Alertmanager sends every alert to the
+# in-cluster receiver (apps/aks/monitoring.yaml); in production, `page` goes to the on-call rota and
+# `ticket` to the team's queue. CI checks the rules and runs their unit tests (rules-test.yaml) with
+# promtool.
+#
+# Labels come from the services' ServiceMonitors: `service` (shopstack-api or shopstack-web),
+# `namespace`, `pod`. Health and metrics endpoints aren't counted by the services.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: shopstack
+  namespace: monitoring
+spec:
+  groups:
+    - name: shopstack.symptoms
+      rules:
+        # More than 5% of requests fail with a server error, with enough traffic to mean something
+        # (at least 0.1 request per second).
+        - alert: ShopStackHighErrorRatio
+          expr: |
+            (
+              sum by (service) (rate(http_requests_total{namespace="shopstack", status=~"5.."}[5m]))
+              /
+              sum by (service) (rate(http_requests_total{namespace="shopstack"}[5m]))
+            ) > 0.05
+            and
+            sum by (service) (rate(http_requests_total{namespace="shopstack"}[5m])) > 0.1
+          for: 2m
+          labels:
+            severity: page
+          annotations:
+            summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of requests fail with a server error"
+            runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackhigherrorratio
+
+        - alert: ShopStackHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (service, le) (rate(http_request_duration_seconds_bucket{namespace="shopstack"}[5m]))
+            ) > 1
+          for: 5m
+          labels:
+            severity: page
+          annotations:
+            summary: "{{ $labels.service }}: 95% of requests take up to {{ $value | humanizeDuration }} (limit 1s)"
+            runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackhighlatency
+
+        # The web tier can't reach or use the API: timeouts, connection failures, 5xx. A 4xx is the
+        # caller's mistake and doesn't count.
+        - alert: ShopStackWebApiCallsFailing
+          expr: |
+            (
+              sum(rate(shopstack_web_api_calls_total{namespace="shopstack", outcome=~"error|timeout|unreachable|server_error"}[5m]))
+              /
+              sum(rate(shopstack_web_api_calls_total{namespace="shopstack"}[5m]))
+            ) > 0.05
+          for: 2m
+          labels:
+            severity: page
+            service: shopstack-web
+          annotations:
+            summary: "web -> API: {{ $value | humanizePercentage }} of calls fail"
+            runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackwebapicallsfailing
+
+    - name: shopstack.causes
+      rules:
+        # Prometheus can't scrape a running pod: the pod is stuck or the network policy changed.
+        - alert: ShopStackTargetDown
+          expr: up{namespace="shopstack"} == 0
+          for: 3m
+          labels:
+            severity: ticket
+          annotations:
+            summary: "{{ $labels.service }}: Prometheus can't scrape {{ $labels.pod }}"
+            runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstacktargetdown
+
+        - alert: ShopStackPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="shopstack"}[15m]) > 2
+          labels:
+            severity: ticket
+          annotations:
+            summary: "{{ $labels.pod }} ({{ $labels.container }}) restarted {{ $value | humanize }} times in 15 minutes"
+            runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackpodrestarting

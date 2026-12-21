@@ -1,0 +1,72 @@
+# Unit tests for monitoring/rules.yaml, run by scripts/check-rules.sh (CI: promtool test rules).
+# scripts/check-rules.sh extracts the PrometheusRule's groups into rules.generated.yaml next to this
+# file first.
+rule_files:
+  - rules.generated.yaml
+evaluation_interval: 1m
+
+tests:
+  # 10% server errors at 1 request per second: pending from the first rate (1m), fires after the
+  # 2-minute hold.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{namespace="shopstack", service="shopstack-api", status="200"}'
+        values: '0+54x20'
+      - series: 'http_requests_total{namespace="shopstack", service="shopstack-api", status="500"}'
+        values: '0+6x20'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ShopStackHighErrorRatio
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: ShopStackHighErrorRatio
+        exp_alerts:
+          - exp_labels:
+              service: shopstack-api
+              severity: page
+            exp_annotations:
+              summary: "shopstack-api: 10% of requests fail with a server error"
+              runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackhigherrorratio
+
+  # Half the requests fail, but only 3 a minute: too little traffic to page anyone.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{namespace="shopstack", service="shopstack-web", status="200"}'
+        values: '0+1.5x20'
+      - series: 'http_requests_total{namespace="shopstack", service="shopstack-web", status="502"}'
+        values: '0+1.5x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ShopStackHighErrorRatio
+        exp_alerts: []
+
+  # Healthy traffic: no alert.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{namespace="shopstack", service="shopstack-web", status="200"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ShopStackHighErrorRatio
+        exp_alerts: []
+
+  # A pod Prometheus can't scrape for 3 minutes.
+  - interval: 1m
+    input_series:
+      - series: 'up{namespace="shopstack", service="shopstack-web", pod="shopstack-web-abc12"}'
+        values: '1 1 0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: ShopStackTargetDown
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: ShopStackTargetDown
+        exp_alerts:
+          - exp_labels:
+              namespace: shopstack
+              service: shopstack-web
+              pod: shopstack-web-abc12
+              severity: ticket
+            exp_annotations:
+              summary: "shopstack-web: Prometheus can't scrape shopstack-web-abc12"
+              runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstacktargetdown

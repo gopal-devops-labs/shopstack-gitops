@@ -71,10 +71,11 @@ tests:
               summary: "shopstack-web: Prometheus can't scrape shopstack-web-abc12"
               runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstacktargetdown
 
-  # An aborted canary (Rollout phase Degraded) for over a minute.
+  # An aborted canary for over a minute. Labels as scraped from the Rollouts controller after the
+  # abort drill (phase "Abort").
   - interval: 1m
     input_series:
-      - series: 'rollout_info{name="shopstack-web", exported_namespace="shopstack", phase="Degraded", strategy="canary"}'
+      - series: 'rollout_info{name="shopstack-web", exported_namespace="shopstack", namespace="argo-rollouts", phase="Abort", strategy="canary"}'
         values: '1 1 1 1'
     alert_rule_test:
       - eval_time: 2m
@@ -86,3 +87,13 @@ tests:
             exp_annotations:
               summary: "shopstack-web: the canary was aborted; the stable version still serves"
               runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackcanaryaborted
+
+  # A healthy, finished Rollout (phase "Completed"): no alert.
+  - interval: 1m
+    input_series:
+      - series: 'rollout_info{name="shopstack-web", exported_namespace="shopstack", namespace="argo-rollouts", phase="Completed", strategy="canary"}'
+        values: '1 1 1 1'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ShopStackCanaryAborted
+        exp_alerts: []

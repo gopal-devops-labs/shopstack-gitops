@@ -82,10 +82,11 @@ spec:
             summary: "{{ $labels.pod }} ({{ $labels.container }}) restarted {{ $value | humanize }} times in 15 minutes"
             runbook_url: https://github.com/gopal-devops-labs/shopstack-gitops/blob/main/docs/runbooks.md#shopstackpodrestarting
 
-        # A canary was aborted (by the analysis or a person): the Rollout is Degraded and runs the
-        # old version until the change is reverted or fixed in Git. Metric from the Rollouts controller.
+        # A canary was aborted (by the analysis or a person): the Rollout runs the old version until
+        # the change is reverted or fixed in Git. Metric from the Rollouts controller, whose `phase`
+        # label is "Abort" while the Rollout stays aborted (seen in the abort drill).
         - alert: ShopStackCanaryAborted
-          expr: max by (name) (rollout_info{name=~"shopstack-.*", phase="Degraded"}) == 1
+          expr: max by (name) (rollout_info{name=~"shopstack-.*", phase="Abort"}) == 1
           for: 1m
           labels:
             severity: ticket

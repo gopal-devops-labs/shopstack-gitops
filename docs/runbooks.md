@@ -60,7 +60,7 @@ Severity: `page` means users are affected now; `ticket` means it needs a person 
 
 ## ShopStackCanaryAborted
 
-**What:** a Rollout's canary was aborted, by the automated analysis or by a person. All pods run the previous (stable) version, and the Rollout shows `Degraded` until Git changes.
+**What:** a Rollout's canary was aborted, by the automated analysis or by a person. All pods run the previous (stable) version, and the Rollout stays aborted until Git changes.
 
 **Check:**
 - Why: `kubectl argo rollouts get rollout <name> -n shopstack` shows the failed step; `kubectl -n shopstack get analysisrun` and `kubectl -n shopstack describe analysisrun <run>` show each measurement (error ratio, p95) and the threshold it broke.

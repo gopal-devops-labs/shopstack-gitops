@@ -1,5 +1,7 @@
 # shopstack-gitops
 
+[![ci](https://github.com/gopal-devops-labs/shopstack-gitops/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gopal-devops-labs/shopstack-gitops/actions/workflows/ci.yml?query=branch%3Amain)
+
 The platform team's environment repository for ShopStack, a small three-tier store (web → API → PostgreSQL) used as the workload for DevOps, DevSecOps and platform-engineering labs. It holds what the service teams don't: the cluster, the guardrails every namespace gets, the platform's database, and which **published, signed** version of each service runs in each environment. Its history is the deployment history.
 
 > **About this project:** a personal lab project by Gopal Sudarsanam, built with AI pair-programming (Claude Code). I made the architecture and platform decisions, and I review, test and run every change myself.
@@ -83,7 +85,7 @@ make aks-down                    # destroy everything Terraform created
 
 ### Change what runs
 
-Every change is a pull request to `main`; Argo CD applies it after the merge.
+Every change is a pull request to `main`; Argo CD applies it after the merge. The `main` ruleset requires a pull request, all seven CI checks passing (manifests, pinned signatures and digests for each environment, alert-rule tests, Terraform, the smoke-test lint, hygiene) on a branch that is up to date with `main`, and no force-push or deletion. CodeQL scans the workflows and the smoke test.
 
 | To | Change |
 | --- | --- |
@@ -98,9 +100,9 @@ Every change is a pull request to `main`; Argo CD applies it after the merge.
 ## Supply-chain controls
 
 - **Pinned versions.** Each Application pins its chart version; each chart pins its image by `appVersion`; there is no `latest`. Promotion and rollback are reviewed one-line changes.
-- **Signatures and digests checked before merge.** `make verify` (and CI on every pull request) checks each of our charts and images with cosign against the only trusted signing identity: a released version (`vN` tag) of the shared CI workflows (`gopal-devops-labs/shopstack-ci`). Upstream charts that aren't signed (Argo CD, Argo Rollouts, Sealed Secrets, Kyverno, kube-prometheus-stack) are pinned by digest and checked against it; the Sealed Secrets, Kyverno, Prometheus Operator and kube-state-metrics images are pinned by digest and checked against their projects' own signatures. Each environment's pins are checked (`make verify ENV=kind|aks`).
+- **Signatures and digests checked before merge.** `make verify` (and CI on every pull request) checks each of our charts and images with cosign against the only trusted signing identity: a released version (`vN` tag) of the shared CI workflows (`gopal-devops-labs/shopstack-ci`), and for images, called by the service's `release` workflow. Upstream charts that aren't signed (Argo CD, Argo Rollouts, Sealed Secrets, Kyverno, kube-prometheus-stack) are pinned by digest and checked against it; the Sealed Secrets, Kyverno, Prometheus Operator and kube-state-metrics images are pinned by digest and checked against their projects' own signatures. Each environment's pins are checked (`make verify ENV=kind|aks`).
 - **Signatures enforced in the cluster.** Two Kyverno policies in [`platform/policies/`](platform/policies/), `Enforce` and fail closed:
-  - `signed-images`: every image of ours, in containers and init containers, needs the same signature `make verify` checks.
+  - `signed-images`: every image of ours, in containers and init containers, needs the same signature `make verify` checks, from a release build (the service's `release` workflow), so main-branch builds are refused.
   - `image-sources`: only our registry, or the official PostgreSQL image pinned by digest; a version tag or digest is required, and `latest` is refused.
 
   A refused release fails the Argo CD sync with the policy's message (see Troubleshooting). If Kyverno is down, new pods in `shopstack` are refused and running pods keep serving. Policy reports (`kubectl get policyreport -n shopstack`) show pass or fail per pod and controller.
@@ -262,7 +264,7 @@ docs/adr/, docs/runbooks.md  # decisions; one runbook entry per alert
 | A new pod's first request times out | The NetworkPolicy for a brand-new pod is programmed a moment after it starts. App pods aren't Ready that early. |
 | All replicas on one worker after a drain | Kubernetes doesn't move running pods back after `uncordon`. `kubectl -n shopstack rollout restart deploy/shopstack-api` and `kubectl argo rollouts restart shopstack-web -n shopstack` spread them again. |
 | The API sync fails in PreSync | The migration Job failed; the sync stopped before any new pod and the old pods kept serving. `kubectl -n shopstack logs job/shopstack-api-migrate`. |
-| A sync fails with `admission webhook ... denied the request: Policy signed-images failed` (or `image-sources`) | The image isn't ours and signed by a released version of the shared image workflow, or it breaks the source and tag rules. Don't work around the policy: publish the image through the service pipeline and pin that version. `kubectl get policyreport -n shopstack` shows what passed. |
+| A sync fails with `admission webhook ... denied the request: Policy signed-images failed` (or `image-sources`) | The image isn't ours and signed by a released version of the shared image workflow, isn't a release build (a `sha-` image from `main`: the message says `expected GithubWorkflowName to be "release", got "ci"`), or it breaks the source and tag rules. Don't work around the policy: publish the image through the service pipeline and pin that version. `kubectl get policyreport -n shopstack` shows what passed. |
 | New `shopstack` pods are refused with `failed calling webhook ... kyverno` | Kyverno isn't answering, and the policies fail closed. Running pods keep serving. `kubectl -n kyverno get pods`; with three replicas it usually recovers on its own. |
 | A SealedSecret shows `ErrUnsealFailed` (`kubectl -n shopstack get events`) | It was sealed with another key. The existing Secret is left as it was. Re-seal with this repo's certificate (`make rotate-admin-key`, or `make seal-secrets NEW_ENVIRONMENT=1` for a new environment), or restore the matching private key. |
 | `make seal-secrets` refuses to run | The environment's Secrets already exist, and new values would change the database password. To rotate the admin key: `make rotate-admin-key`. |

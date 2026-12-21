@@ -33,8 +33,10 @@ registry() {
 
 verify_image() {
   local image="$1"
+  # A release build: called by the service's `release` workflow, not `ci` on main (same as the policy).
   registry cosign verify "$image" \
     --certificate-identity-regexp "$ci_identity/container-image\.yml$release_ref" \
+    --certificate-github-workflow-name release \
     --certificate-oidc-issuer "$sign_issuer" >/dev/null 2>&1 \
     || { echo "image $image: signature NOT verified" >&2; return 1; }
   echo "verified image $image"

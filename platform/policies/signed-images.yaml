@@ -1,6 +1,7 @@
 # Admission check: every ShopStack image in the shopstack namespace must carry a keyless cosign
 # signature from the shared image workflow (shopstack-ci, container-image.yml), run from a released
-# version tag, never a branch. It's the same identity `make verify` checks before merge, so a
+# version tag, never a branch, and called by the service's release workflow (a release image, not a
+# main-branch build). It's the same identity `make verify` checks before merge, so a
 # release can't reach the cluster unsigned, re-tagged to an unsigned image, or signed elsewhere.
 #
 # Fail closed: if Kyverno can't answer, new pods here are refused (running pods keep serving). Pods,
@@ -43,10 +44,16 @@ spec:
           identities:
             - issuer: https://token.actions.githubusercontent.com
               subjectRegExp: '^https://github\.com/gopal-devops-labs/shopstack-ci/\.github/workflows/container-image\.yml@refs/tags/v[0-9]+$'
+          # Built by a service's `release` workflow (it runs only on a version tag), not by its `ci`
+          # workflow on main: the shared workflow signs both, so the identity above alone also lets
+          # main-branch builds (sha-<commit> tags) in. Kyverno matches certificate extensions exactly,
+          # so the tag ref itself (refs/tags/v1.2.3) can't be checked as a pattern here.
+          additionalExtensions:
+            githubWorkflowName: release
         ctlog:
           url: https://rekor.sigstore.dev
   validations:
     - expression: >-
         (images.containers + images.?initContainers.orValue([]))
         .map(image, verifyImageSignatures(image, [attestors.shopstackci])).all(e, e > 0)
-      message: "images must be signed by a released version of the shopstack-ci image workflow"
+      message: "images must be release builds, signed by a released version of the shopstack-ci image workflow"

@@ -29,4 +29,4 @@ metrics:
     interval: 30s
 # Canary analysis drill: a harmless pod-template change, so a new revision goes through the canary.
 podAnnotations:
-  shopstack.io/drill: canary-analysis-pass
+  shopstack.io/drill: canary-analysis-inconclusive

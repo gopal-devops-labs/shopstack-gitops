@@ -4,7 +4,7 @@ The platform team's environment repository for ShopStack, a small three-tier sto
 
 > **About this project:** a personal lab project by Gopal Sudarsanam, built with AI pair-programming (Claude Code). I made the architecture and platform decisions, and I review, test and run every change myself.
 
-It runs a 3-node Kubernetes cluster on a laptop (kind). **Argo CD, inside the cluster, deploys everything from this repo:** a merged pull request is the only way to change what runs. No pipeline or laptop holds deployment credentials, rollback is `git revert`, and manual changes in the cluster are undone automatically. Secrets are in Git too, **encrypted** (Sealed Secrets). **Admission policies** (Kyverno) refuse any image in the namespace that isn't ours and signed by the shared pipeline. The web tier is released as a **canary** with Argo Rollouts.
+It runs two environments: **kind**, a 3-node cluster on a laptop for the fast local loop, and **aks**, an Azure Kubernetes Service cluster created by **Terraform**, where monitoring, alerts and automated canary analysis run. **Argo CD, inside each cluster, deploys everything from this repo:** a merged pull request is the only way to change what runs. No pipeline or laptop holds deployment credentials, rollback is `git revert`, and manual changes in the cluster are undone automatically. Secrets are in Git too, **encrypted** (Sealed Secrets). **Admission policies** (Kyverno) refuse any image in the namespace that isn't ours and signed by the shared pipeline. The web tier is released as a **canary** with Argo Rollouts; on AKS, a Prometheus analysis of the canary's own pods promotes or aborts it.
 
 ## What runs where
 
@@ -27,7 +27,9 @@ namespace shopstack (Pod Security: restricted, default-deny network, admission p
 └── postgres-0      StatefulSet, 1 Gi volume (the platform's database, not a service's)
 ```
 
-Argo CD applies `apps/kind/` in waves: the AppProjects, then the Sealed Secrets and Kyverno controllers, then the platform pieces (admission policies first, ready before anything else starts) and the Rollouts controller, then the API (its migration runs before any new pod), then web.
+**On AKS** the same layout runs on 3 managed nodes (`Standard_D2s_v4`, one per zone), plus `namespace monitoring`: Prometheus Operator, Prometheus, Alertmanager, Grafana, kube-state-metrics and an in-cluster alert receiver.
+
+Argo CD applies `apps/<env>/` in waves: the AppProjects, then the Sealed Secrets and Kyverno controllers (and, on AKS, the monitoring stack), then the platform pieces (admission policies first, ready before anything else starts) and the Rollouts controller, then the API (its migration runs before any new pod), then web.
 
 Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 → PostgreSQL :5432, plus DNS.
 
@@ -35,7 +37,7 @@ Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 →
 
 | Tool | Version used | Notes |
 | --- | --- | --- |
-| Docker | Colima, 4 CPUs, 8 GiB | The running environment uses about 4 GiB |
+| Docker | Colima, 6 CPUs, 8 GiB | kind only. The running environment uses about 4 GiB |
 | kind | v0.33.0 | The node image is pinned by digest in [`clusters/kind/cluster.yaml`](clusters/kind/cluster.yaml) |
 | kubectl | v1.37 | Within one minor version of the cluster |
 | Helm | v4.3 | Installs Argo CD; Argo CD renders the service charts itself |
@@ -43,12 +45,13 @@ Allowed traffic, everything else blocked: anyone → web :8080 → API :8000 →
 | cosign | v3.1 | `make verify` |
 | kubeseal | v0.41.2 | Only to seal or rotate a secret (`make seal-secrets`, `make rotate-admin-key`) |
 | Python | 3.12+ | The smoke test (standard library only) |
+| Azure CLI, Terraform, kubelogin | 2.x, v1.17, v0.2.23 | AKS only. kubelogin gives kubectl an Entra ID token from the Azure CLI |
 
 ```bash
 make sealing-key    # once per laptop: the Sealed Secrets key pair (private key stays in ~/.config/shopstack)
 make kind-up        # cluster, metrics-server, the namespace and the sealing key
 make argocd-up      # Argo CD, the repository credential, the projects and the root Application
-make kind-test      # end-to-end smoke test through port-forwards: 14 checks, places a test order
+make kind-test      # end-to-end smoke test through port-forwards: 14 checks, places a test order (= make e2e-test ENV=kind)
 make argocd-ui      # Argo CD UI on http://localhost:8081
 make kind-status    # nodes, pods, HPAs, PDBs
 make kind-down      # delete the cluster (database and Secrets included)
@@ -60,16 +63,34 @@ make kind-down      # delete the cluster (database and Secrets included)
 
 Open the store: `kubectl -n shopstack port-forward svc/shopstack-web 8080:8080`, then <http://localhost:8080>.
 
+### The AKS environment
+
+Needs an Azure subscription with about 8 vCPUs of `DSv4` quota in `centralus`, and the same two keys as kind (the deploy key and the sealing key).
+
+```bash
+az login
+make aks-state                   # once: Terraform state storage; writes clusters/aks/terraform/backend.hcl (git-ignored)
+cp clusters/aks/terraform/personal.auto.tfvars.example clusters/aks/terraform/personal.auto.tfvars
+                                 # then set your public address: only it may reach the API server
+make aks-up                      # Terraform (shows the plan, asks), Entra ID kubeconfig, sealing key, Argo CD
+make e2e-test ENV=aks            # the same 14 checks
+make grafana-ui                  # "ShopStack service health" dashboard; also prometheus-ui, argocd-ui
+make aks-stop                    # after every session: stops the nodes (aks-start to resume)
+make aks-down                    # destroy everything Terraform created
+```
+
+**Cost:** about $0.35 an hour while running (3 nodes, disks, the outbound load balancer), close to nothing while stopped. If your public address changes, kubectl gets refused: update `personal.auto.tfvars` and run `make aks-up` again.
+
 ### Change what runs
 
 Every change is a pull request to `main`; Argo CD applies it after the merge.
 
 | To | Change |
 | --- | --- |
-| Deploy a new chart version | `targetRevision` in `apps/kind/<service>.yaml` |
-| Change a setting | `environments/kind/<service>.values.yaml` |
+| Deploy a new chart version | `targetRevision` in `apps/<env>/<service>.yaml`, one pull request per environment (kind first) |
+| Change a setting | `environments/<env>/<service>.values.yaml` |
 | Roll back | `git revert` the change. A web rollback to an older version skips the canary steps |
-| Promote or abort a web canary | `kubectl argo rollouts promote shopstack-web -n shopstack` (or `abort`), or the Argo CD UI |
+| Promote or abort a web canary | kind: `kubectl argo rollouts promote shopstack-web -n shopstack` (or `abort`), or the Argo CD UI. AKS: the analysis decides; a person promotes only when it's inconclusive |
 | Change what a group of Applications may deploy | `bootstrap/projects.yaml` (the AppProjects; Argo CD applies them) |
 | Rotate the API admin key | `make rotate-admin-key`, commit through a pull request; after the sync, `kubectl -n shopstack rollout restart deployment shopstack-api` (the API reads the key at startup) |
 | Stop changes during an incident (break-glass) | Turn off auto-sync for the Application in Argo CD, fix, then turn it back on |
@@ -77,7 +98,7 @@ Every change is a pull request to `main`; Argo CD applies it after the merge.
 ## Supply-chain controls
 
 - **Pinned versions.** Each Application pins its chart version; each chart pins its image by `appVersion`; there is no `latest`. Promotion and rollback are reviewed one-line changes.
-- **Signatures and digests checked before merge.** `make verify` (and CI on every pull request) checks each of our charts and images with cosign against the only trusted signing identity: a released version (`vN` tag) of the shared CI workflows (`gopal-devops-labs/shopstack-ci`). Upstream charts that aren't signed (Argo CD, Argo Rollouts, Sealed Secrets, Kyverno) are pinned by digest and checked against it; the Sealed Secrets and Kyverno controller images are pinned by digest and checked against their projects' own signatures.
+- **Signatures and digests checked before merge.** `make verify` (and CI on every pull request) checks each of our charts and images with cosign against the only trusted signing identity: a released version (`vN` tag) of the shared CI workflows (`gopal-devops-labs/shopstack-ci`). Upstream charts that aren't signed (Argo CD, Argo Rollouts, Sealed Secrets, Kyverno, kube-prometheus-stack) are pinned by digest and checked against it; the Sealed Secrets, Kyverno, Prometheus Operator and kube-state-metrics images are pinned by digest and checked against their projects' own signatures. Each environment's pins are checked (`make verify ENV=kind|aks`).
 - **Signatures enforced in the cluster.** Two Kyverno policies in [`platform/policies/`](platform/policies/), `Enforce` and fail closed:
   - `signed-images`: every image of ours, in containers and init containers, needs the same signature `make verify` checks.
   - `image-sources`: only our registry, or the official PostgreSQL image pinned by digest; a version tag or digest is required, and `latest` is refused.
@@ -85,7 +106,18 @@ Every change is a pull request to `main`; Argo CD applies it after the merge.
   A refused release fails the Argo CD sync with the policy's message (see Troubleshooting). If Kyverno is down, new pods in `shopstack` are refused and running pods keep serving. Policy reports (`kubectl get policyreport -n shopstack`) show pass or fail per pod and controller.
 - **Secrets in Git, encrypted.** SealedSecrets (strict scope: each decrypts only under its own name and namespace) go through pull requests like everything else. The sealing private key never enters Git: it lives in `~/.config/shopstack/` and the cluster.
 - **Least privilege for Argo CD.** It reads this repo with a read-only deploy key. AppProjects, themselves kept in sync by Argo CD, limit what each group of Applications may deploy: the service projects can use only their charts and this repo, only the `shopstack` namespace, and can't create Secrets, SealedSecrets, admission policies, Roles or anything cluster-wide. The built-in `default` project is locked.
-- **Checked in CI.** Every pull request runs a secret scan of the full history, workflow lint, ShellCheck, schema validation of every manifest including the Argo CD and Rollouts resources (kubeconform), a Trivy misconfiguration gate, the signature checks, and lint of the smoke test.
+- **Checked in CI.** Every pull request runs a secret scan of the full history, workflow lint, ShellCheck, schema validation of every manifest including the Argo CD, Rollouts and Prometheus Operator resources (kubeconform), a Trivy misconfiguration gate over the manifests and the Terraform, Terraform `fmt`, `validate` and TFLint, the alert rules' unit tests (promtool), the signature checks for both environments, and lint of the smoke test.
+
+## Monitoring, alerts and canary analysis (AKS)
+
+| Piece | File | What it does |
+| --- | --- | --- |
+| Monitoring stack | [`apps/aks/monitoring.yaml`](apps/aks/monitoring.yaml) | kube-prometheus-stack, one replica each, images pinned by digest, Grafana admin password sealed, no anonymous access, no plugin downloads at startup |
+| Scraping | the services' charts (ServiceMonitor), [`platform/networkpolicy-monitoring.yaml`](platform/networkpolicy-monitoring.yaml) | Every API and web pod every 30 s; web series carry their canary revision. Only Prometheus may reach the metrics ports |
+| Alerts | [`monitoring/rules.yaml`](monitoring/rules.yaml), tests in [`tests/alerts/`](tests/alerts/) | Six alerts: error ratio, p95 latency, web → API failures (page); target down, restarts, canary aborted (ticket). Unit-tested in CI with promtool. Alertmanager sends them to an in-cluster receiver that logs them (stand-in for PagerDuty, Opsgenie or Teams) |
+| Runbooks | [`docs/runbooks.md`](docs/runbooks.md) | One entry per alert, linked from the alert |
+| Dashboard | [`monitoring/dashboards/`](monitoring/dashboards/) | "ShopStack service health": traffic, errors and latency per service, web → API calls, each canary revision on its own, orders, pods. Read-only in Grafana: change it through a pull request |
+| Canary analysis | [`platform/analysis-canary-health.yaml`](platform/analysis-canary-health.yaml) | After the first canary step: the canary pods' 5xx ratio (at most 1%) and p95 (at most 0.5 s), three measurements. Pass continues, fail aborts, fewer than 30 requests pauses for a person, a Prometheus failure never passes |
 
 ## The platform pieces
 
@@ -101,35 +133,37 @@ The service charts assume these exist. Here this repo provides them; in the clou
 | Secrets | [`platform/secrets/`](platform/secrets/) | SealedSecrets: encrypted in Git, decrypted only by the Sealed Secrets controller in the cluster, deployed by Argo CD like everything else. Random values from `make seal-secrets` (new environment) or `make rotate-admin-key`, never written to disk or printed |
 | PostgreSQL | [`platform/postgres.yaml`](platform/postgres.yaml) | Non-root, read-only root filesystem, password from a file, 1 Gi volume. One replica: not highly available |
 | metrics-server | Downloaded in `kind-up.sh`, SHA-256 checked | CPU metrics for the HPAs |
-| Environment values | [`environments/kind/`](environments/kind/) | Each service's settings for this environment |
+| Environment values | [`environments/kind/`](environments/kind/), [`environments/aks/`](environments/aks/) | Each service's settings per environment |
 
 ## Failure drills
 
-Twenty-seven drills, in three rounds, broke the environment on purpose while a client measured what users saw. Method, numbers and findings: [drills/README.md](drills/README.md).
+Thirty-six drills, in four rounds, broke the environments on purpose while a client measured what users saw. Method, numbers and findings: [drills/README.md](drills/README.md).
 
 - **Round 1 (Helm installs):** pod deletion, node drain, load-driven autoscaling, a failing migration, a bad image tag, root and privileged pods, a pod reaching the database, RBAC, and losing the database pod. All nine passed; one found pods piling onto one node after a restart (fixed).
 - **Round 2 (Argo CD):** bootstrap from zero, sync order, drift, canary promote and abort, rollback by `git revert`, a migration that can't get its lock, project guardrails and pruning. Two found real defects, both fixed and re-run: an aborted canary kept causing errors (web chart 0.3.0; errors now stop at the abort), and a database lock took the API out of service (API 1.1.2; 0 failed requests in the re-run). Two more were fixed the same day: a rollback stopped at the canary pause (web chart 0.4.0 skips the steps when going back to an older version), and a chart-only release restarted every pod (web chart 0.4.1, API chart 0.2.3).
 
 - **Round 3 (secrets and admission policies):** bootstrap with sealed secrets, unsigned and foreign images, admission time, the policy engine failing, a wrong sealing key, guardrails, secret rotation and a plaintext check. All nine passed in the end. One found that Kyverno failed open when it stopped cleanly (it deletes its webhooks on the way out; fixed with three replicas), and one that re-sealing could have replaced a running database's password (now refused without an explicit flag).
+- **Round 4 (AKS, monitoring, canary analysis):** bootstrap from Terraform, drift, access, admission and network policy on AKS, the three canary-analysis outcomes under traffic (a good change promoted, a bad one aborted with failures limited to the canary's share for 74 s, no traffic paused for a person), and an alert from firing to resolved. Found: a kind storage-class name in the AKS values, an alert whose unit test shared its wrong assumption, and a project permission merged in the same commit as the change that needed it.
 
 ## Lab here, and the cloud equivalent
 
-| Here (kind) | Azure (AKS) ↔ AWS (EKS) |
+| Here (kind; AKS where built) | Azure (AKS) ↔ AWS (EKS) |
 | --- | --- |
-| kind cluster from `clusters/kind/cluster.yaml` | Terraform: AKS ↔ EKS with node pools ↔ node groups |
+| kind cluster from `clusters/kind/cluster.yaml`; **built:** AKS from `clusters/aks/terraform/` | Terraform: AKS ↔ EKS with node pools ↔ node groups |
 | PostgreSQL StatefulSet | Azure Database for PostgreSQL ↔ Amazon RDS, allowed by address range in the API chart |
 | Sealed Secrets, key in a local file | Key Vault ↔ Secrets Manager, through External Secrets or the CSI driver, with workload identity ↔ Pod Identity |
 | Kyverno policies, cosign keyless signatures | Azure Policy for AKS with Image Integrity (Ratify), Notation signatures from Key Vault ↔ Kyverno or Gatekeeper with Ratify, AWS Signer; or Kyverno on either |
 | Policy reports | Azure Policy compliance and Defender for Containers ↔ Security Hub, or Kyverno reports sent to the SIEM |
 | `port-forward` | Gateway API / ingress controller with TLS ↔ AWS Load Balancer Controller |
 | metrics-server | Built in on AKS ↔ an add-on on EKS |
-| kindnet NetworkPolicy | Azure CNI with Cilium or Azure NPM ↔ VPC CNI network policies |
+| kindnet NetworkPolicy; **built:** Azure CNI overlay with Cilium on AKS | Azure CNI with Cilium ↔ VPC CNI network policies |
 | Argo CD installed by `make argocd-up` | Argo CD, or the AKS GitOps extension (Flux) ↔ the EKS Argo CD capability |
-| `shopstack-developers` group | Entra ID groups with Azure RBAC ↔ IAM roles through EKS access entries |
+| `shopstack-developers` group; **built:** Entra ID sign-in with Azure RBAC on AKS, local accounts disabled | Entra ID groups with Azure RBAC ↔ IAM roles through EKS access entries |
+| Self-hosted Prometheus, Alertmanager, Grafana (AKS) | Azure Monitor managed Prometheus and Azure Managed Grafana ↔ Amazon Managed Service for Prometheus and Amazon Managed Grafana; or the same self-hosted stack |
 
 ## Out of scope
 
-This environment is a single-person lab on one laptop. The items below are left out on purpose. For each one: what a regulated enterprise (SOX, PCI DSS, HIPAA or similar controls) normally does, and what this repo does instead.
+These environments are a single-person lab: a laptop and a small, often-stopped AKS cluster. The items below are left out on purpose. For each one: what a regulated enterprise (SOX, PCI DSS, HIPAA or similar controls) normally does, and what this repo does instead.
 
 ### 1. Automatic version promotion (Argo CD Image Updater)
 
@@ -149,7 +183,7 @@ This environment is a single-person lab on one laptop. The items below are left 
 ### 4. Several clusters and ApplicationSets
 
 - **Regulated enterprise practice:** a separate cluster per environment (dev, test, prod), with production in its own subscription ↔ account and network zone. One Argo CD per environment, or a central one with clusters registered, and ApplicationSets that generate the same applications for each cluster. Changes move from dev to prod through Git.
-- **Here:** one kind cluster and one environment folder (`environments/kind/`). The layout leaves room for `aks/` and `eks/` next to `kind/`.
+- **Here:** two clusters (kind and AKS), each with its own Argo CD and environment folders (`apps/<env>/`, `environments/<env>/`). Pins are copied per environment and promoted by pull request; no ApplicationSets yet, and AKS is not a separate production subscription or network zone.
 
 ### 5. Argo CD managing its own installation, and high availability
 
@@ -186,20 +220,28 @@ This environment is a single-person lab on one laptop. The items below are left 
 - **Regulated enterprise practice:** runtime threat detection (Falco ↔ Defender for Containers ↔ GuardDuty EKS Runtime Monitoring) watches running containers for unexpected processes, file changes and network connections, and running images are re-scanned as new vulnerabilities are published.
 - **Here:** images are scanned when they're built (Trivy in the service pipelines), and admission checks what starts. Nothing watches containers after they start.
 
+### 12. Terraform through a pipeline, a private cluster, and ingress
+
+- **Regulated enterprise practice:** Terraform runs only in a pipeline: plan on the pull request, apply after approval, with a workload identity (OIDC) and no long-lived credentials; state access is restricted to that identity. Clusters are private (API server inside the network, reached through a VPN, a jump host or a private agent), in a hub-and-spoke network with egress through a firewall. Users reach services through an ingress or gateway with TLS and a WAF (Application Gateway for Containers ↔ AWS Load Balancer Controller with WAF). Control-plane and container logs go to Log Analytics ↔ CloudWatch or a SIEM, and the control plane has an uptime SLA (Standard tier).
+- **Here:** Terraform is applied from the operator's machine (CI checks it). The AKS API server is public but limited to the operator's address, with Entra ID sign-in and local accounts disabled. No ingress: the services are reached by `port-forward`. No Azure Monitor logs, Free tier. The two Trivy findings this causes are accepted in `.trivyignore` with these reasons.
+
 ## Layout
 
 ```text
-clusters/kind/cluster.yaml   # 1 control plane + 2 workers, node image pinned by digest
-bootstrap/                   # Argo CD values, the AppProjects, the root Application, the sealing
-                             # certificate and upstream projects' signing keys
-apps/kind/                   # one Argo CD Application per component, with its pinned version
-platform/                    # what every namespace gets: guardrails, admission policies,
-                             # sealed secrets, the lab PostgreSQL
-environments/kind/           # this environment's values for each service
+clusters/kind/               # kind cluster config (node image pinned by digest) and the root Application
+clusters/aks/                # Terraform for AKS, the state-storage script, the root Application
+bootstrap/                   # Argo CD values, the AppProjects, the sealing certificate and
+                             # upstream projects' signing keys (shared by both environments)
+apps/kind/, apps/aks/        # one Argo CD Application per component, with its pinned version
+platform/                    # what every namespace gets: guardrails, admission policies, sealed
+                             # secrets, the lab PostgreSQL, scrape access, the canary analysis
+monitoring/                  # alert rules, dashboards, receiver, network policies, Grafana secret
+environments/kind/, aks/     # each environment's values for each service
 smoke/                       # the post-deploy smoke gate and the end-to-end smoke test
+tests/alerts/                # unit tests for the alert rules (promtool)
 drills/                      # drill client and results
 scripts/                     # what the make targets run
-docs/adr/                    # decisions
+docs/adr/, docs/runbooks.md  # decisions; one runbook entry per alert
 ```
 
 ## Design decisions
@@ -208,6 +250,7 @@ docs/adr/                    # decisions
 - [ADR 0002](docs/adr/0002-environments-run-pinned-signed-artifacts.md): environments run pinned, published and signed artifacts.
 - [ADR 0003](docs/adr/0003-pull-based-gitops-with-argo-cd.md): Argo CD deploys everything from this repository (read-only access, app of apps, automated sync, project guardrails, one deployment path), and the web tier is released as a canary.
 - [ADR 0004](docs/adr/0004-secrets-in-git-and-admission-policies.md): secrets are sealed in Git, and admission policies enforce signed images in the cluster.
+- [ADR 0005](docs/adr/0005-a-second-environment-on-aks.md): a second environment on AKS, created by Terraform, and monitoring with automated canary analysis there.
 
 ## Troubleshooting
 
@@ -224,6 +267,9 @@ docs/adr/                    # decisions
 | A SealedSecret shows `ErrUnsealFailed` (`kubectl -n shopstack get events`) | It was sealed with another key. The existing Secret is left as it was. Re-seal with this repo's certificate (`make rotate-admin-key`, or `make seal-secrets NEW_ENVIRONMENT=1` for a new environment), or restore the matching private key. |
 | `make seal-secrets` refuses to run | The environment's Secrets already exist, and new values would change the database password. To rotate the admin key: `make rotate-admin-key`. |
 | HPA shows `cpu: <unknown>` | metrics-server needs about a minute after pods start; check `kubectl top pods -n shopstack`. |
+| AKS: kubectl says `Unauthorized`, hangs, or can't connect | Your public address changed (the API server admits only `api_server_authorized_ip_ranges`), or the Azure CLI session expired. Update `personal.auto.tfvars` and `make aks-up`, or `az login`. |
+| A sync fails with `... is not permitted in project shopstack` right after a merge that also changed `bootstrap/projects.yaml` | The service Application synced before the `projects` Application. It succeeds on retry; merge permission changes first. |
+| AKS: an AnalysisRun is `Inconclusive` and the web Rollout is paused | Fewer than 30 requests reached the canary. With real traffic it decides on its own; otherwise check the dashboard and `kubectl argo rollouts promote` (or `abort`). |
 | Pods `Pending` with a quota message | The ResourceQuota is full (20 pods, 3 CPU requested). `kubectl describe quota -n shopstack`. |
 
 ## License

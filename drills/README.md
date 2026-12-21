@@ -1,12 +1,13 @@
 # Failure drills
 
-Drills that break the kind environment on purpose and measure what users see. They ran in three rounds:
+Drills that break the environments on purpose and measure what users see. They ran in four rounds:
 
 - **[Round 1](#round-1-helm-installs-2026-12-16), 2026-12-16:** nine drills against the services installed with Helm: pods, nodes, autoscaling, migrations, rollbacks, admission, network and RBAC.
 - **[Round 2](#round-2-argo-cd-and-canary-releases-2026-12-17-and-18), 2026-12-17 and 18:** nine drills of the GitOps setup: bootstrap from zero, sync order, drift, canary promote and abort, rollback by `git revert`, a failing migration, and the project guardrails.
 - **[Round 3](#round-3-sealed-secrets-and-admission-policies-2026-12-20), 2026-12-20:** nine drills of the secrets and admission controls: bootstrap with sealed secrets, unsigned and foreign images, admission time, the policy engine failing, a wrong sealing key, guardrails, secret rotation, and a plaintext check.
+- **[Round 4](#round-4-the-aks-environment-monitoring-and-automated-canary-analysis-2026-12-21), 2026-12-21:** nine drills on the new AKS environment: bootstrap from Terraform, drift, access, admission, network policy, the three outcomes of the automated canary analysis, and an alert from firing to resolved.
 
-All rounds ran on the kind cluster (Kubernetes v1.37.0, 1 control plane and 2 workers), with every chart and image installed from GHCR and its signature verified with `cosign verify` first.
+Rounds 1 to 3 ran on the kind cluster (Kubernetes v1.37.0, 1 control plane and 2 workers), with every chart and image installed from GHCR and its signature verified with `cosign verify` first.
 
 ## How traffic was measured
 
@@ -97,3 +98,30 @@ Sealed Secrets 0.41.2 decrypting the SealedSecrets in `platform/secrets/`, and K
 - **Kyverno 1.20 no longer enforces the older policy kinds.** `Policy` and `ClusterPolicy` objects are still accepted but not acted on, so the policies use the `policies.kyverno.io/v1` kinds. Kyverno's automatic rules for pod controllers mean a refused release fails the Argo CD sync with the policy message, rather than a ReplicaSet quietly not creating pods.
 - **Images are checked by tag.** The charts reference images by version tag, so the policy validates the tag without rewriting it to a digest (Argo CD would report drift). A tag re-pushed between admission and the image pull would run unchecked. Referencing images by digest in the chart values closes it; recorded in the policy and the README's Out of scope.
 
+
+## Round 4: the AKS environment, monitoring and automated canary analysis (2026-12-21)
+
+The `aks` environment ([ADR 0005](../docs/adr/0005-a-second-environment-on-aks.md)): AKS 1.37.2, 3 × D2s_v4 nodes, created by Terraform, then the same Argo CD bootstrap as kind. On top: kube-prometheus-stack, six alert rules, a dashboard, and the `canary-health` analysis that replaced the manual pause in the web canary. Canary drills ran under the drill client at about 62 requests per second, through web → API → PostgreSQL. Every change was a pull request.
+
+### Results
+
+| # | Drill | Expected | Result |
+| --- | --- | --- | --- |
+| 1 | Bootstrap from zero: state storage, `terraform apply`, `argocd-up aks` | Everything Synced and Healthy; end-to-end test passes | **Pass after a fix** (see the first finding). Terraform: 4 resources in about 5.5 min (the cluster 4 min 17 s). Then the Entra ID kubeconfig, the sealing key and Argo CD. Every Application except monitoring was Synced and Healthy within about 10 min; `make e2e-test ENV=aks` 14 of 14. Monitoring became Healthy after [#39](https://github.com/gopal-devops-labs/shopstack-gitops/pull/39). |
+| 2 | Drift | `terraform plan` empty after the apply | **Pass.** "No changes" after the round's changes inside the cluster. |
+| 3 | Access | No static admin credential; nothing public | **Pass.** `az aks get-credentials --admin` refused ("local accounts disabled"). kubectl works only through Entra ID (kubelogin with the Azure CLI's token). No `LoadBalancer` service in any namespace. |
+| 4 | Admission on AKS | Same results as kind | **Pass.** Pod Security refused root and privileged pods. Kyverno refused `nginx:1.29` and our image as `:latest`, and admitted our signed release (dry runs with pods that pass Pod Security). See the second finding for what "signed" covers. |
+| 5 | Network policy under Cilium | Only web and the smoke gate reach the API | **Pass.** From a pod in `default` and from the drill client, the API timed out and web answered 200. Prometheus reached both services' metrics through `platform/networkpolicy-monitoring.yaml`. |
+| 6 | A good change, under traffic ([#42](https://github.com/gopal-devops-labs/shopstack-gitops/pull/42)) | The analysis passes and the release completes without a person | **Pass.** Canary error ratio 0 in all three measurements, p95 20 to 23 ms. Merge to 100% in 5 min 16 s; 0 failed requests. |
+| 7 | A bad change, under traffic ([#43](https://github.com/gopal-devops-labs/shopstack-gitops/pull/43), revert [#44](https://github.com/gopal-devops-labs/shopstack-gitops/pull/44)) | The analysis aborts the canary without a person; only the canary's share fails, until the abort | **Pass.** A wrong API address: the canary pod stayed Ready but its pages failed. The first measurement saw a 96% error ratio and the Rollout aborted. Of 56,771 requests in the session, 1,169 failed (503), all between 12:58:11, when the canary took traffic, and 12:59:25, 7 s after the abort. After the revert the Rollout was Healthy again in about 30 s, without restarting pods. |
+| 8 | A change with no traffic ([#46](https://github.com/gopal-devops-labs/shopstack-gitops/pull/46)) | Inconclusive: pause for a person, never promote on no evidence | **Pass.** Both metrics measured -1 (fewer than 30 canary requests); the Rollout paused with `InconclusiveAnalysisRun`; `kubectl argo rollouts promote` finished it. |
+| 9 | An alert from firing to resolved | Fires, reaches the receiver with its runbook, resolves | **Pass after a fix** (see the third finding). `ShopStackCanaryAborted` fired 1 min after the rule was corrected, while drill 7's Rollout was still aborted, and the receiver logged it with its summary and runbook link. The revert resolved it, and the receiver logged `resolved`. |
+
+Not yet run on AKS: stopping and starting the cluster, and the full destroy.
+
+### What round 4 found
+
+- **A kind setting broke Prometheus on AKS.** The monitoring values named kind's storage class, `standard`, which AKS doesn't have, so the operator never created Prometheus and the Application stayed Degraded. **Fixed in [#39](https://github.com/gopal-devops-labs/shopstack-gitops/pull/39):** no class name, so the cluster default is used (Azure Disk). Lesson: values copied between environments need a review for environment-specific names.
+- **"Signed by the shared pipeline" covers main-branch builds too.** An image built from `main` (`sha-` tag, never released) was admitted: it's signed by the same pinned shared workflow (`shopstack-ci` at `v1`) as releases. That is the policy as designed, the identity of the pipeline, but it's broader than "only released versions". Requiring a `vX.Y.Z` source ref in the certificate (the Fulcio source-ref extension) would narrow it; recorded as a possible change.
+- **An alert tested against an assumption.** `ShopStackCanaryAborted` matched `phase="Degraded"`, and so did its unit test, so the test passed and the alert never fired. The Rollouts controller reports `phase="Abort"`. **Fixed in [#45](https://github.com/gopal-devops-labs/shopstack-gitops/pull/45):** the test data now copies the labels scraped after the drill, and a second test checks a finished Rollout stays quiet. Lesson: build alert test data from a real scrape.
+- **A project permission merged with the change that needs it.** [#40](https://github.com/gopal-devops-labs/shopstack-gitops/pull/40) allowed ServiceMonitors in the `shopstack` project and turned them on in the same commit. The service Applications synced before the `projects` Application had refreshed, and their syncs failed ("not permitted in project shopstack") until the retry after the project caught up. Sync waves order the root's own sync, not the child Applications' auto-syncs. Lesson: merge a permission first, then what uses it.

@@ -11,3 +11,14 @@ KSV-01010
 # only admits images signed by the shopstack-ci workflow, and scripts/verify-pinned.sh
 # checks those signatures before a merge.
 KSV-0125
+
+# AZU-0040 "AKS logging via the OMS agent / Azure Monitor": the AKS environment
+# (clusters/aks/terraform) runs its own Prometheus, Alertmanager and Grafana (apps/aks/monitoring.yaml)
+# and has no Log Analytics workspace, to keep a lab that is stopped most of the time at near-zero
+# cost. A company cluster sends control-plane and container logs to Log Analytics or a SIEM.
+AZU-0040
+
+# AZU-0065 "AKS private cluster not enabled": a private API server needs a VPN or jump host in the
+# virtual network. The lab's API server is public but limited to authorized IP ranges (kept out of
+# Git), with local accounts disabled, Entra ID sign-in and Azure RBAC. README, "Out of scope".
+AZU-0065

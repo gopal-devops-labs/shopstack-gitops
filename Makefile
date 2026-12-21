@@ -1,12 +1,14 @@
 # shopstack-gitops: the lab environments. Run `make help` for the list.
-# A 3-node kind cluster; Argo CD deploys everything else from this repo.
+# kind (a 3-node local cluster) and aks (Azure, created by Terraform); Argo CD deploys everything
+# else from this repo. ENV picks the environment for argocd-up, verify and e2e-test.
 PYTHON ?= python3
+ENV ?= kind
 
 .DEFAULT_GOAL := help
-.PHONY: help sealing-key seal-secrets rotate-admin-key rotate-grafana-admin kind-up argocd-up argocd-ui grafana-ui prometheus-ui verify kind-test kind-status kind-down
+.PHONY: help sealing-key seal-secrets rotate-admin-key rotate-grafana-admin kind-up argocd-up argocd-ui grafana-ui prometheus-ui verify e2e-test kind-test kind-status kind-down aks-state aks-up aks-stop aks-start aks-status aks-down
 
 help: ## Show this help
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-13s %s\n", $$1, $$2}'
+	@grep -E '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "}; {printf "  %-13s %s\n", $$1, $$2}'
 
 sealing-key: ## Create the Sealed Secrets key pair once (private key outside the repo)
 	./scripts/sealing-key.sh
@@ -23,8 +25,8 @@ rotate-grafana-admin: ## New Grafana admin password (pull request, then `kubectl
 kind-up: ## Create the cluster: metrics-server, the namespace and the sealing key
 	./scripts/kind-up.sh
 
-argocd-up: ## Install Argo CD and hand the cluster to Git (root Application)
-	./scripts/argocd-up.sh
+argocd-up: ## Install Argo CD and hand the cluster to Git (root Application; ENV=kind|aks)
+	./scripts/argocd-up.sh $(ENV)
 
 argocd-ui: ## Argo CD UI on http://localhost:8081 (prints the admin password first)
 	@kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo '  <- admin password'
@@ -37,11 +39,14 @@ grafana-ui: ## Grafana on http://localhost:3000 (prints the admin password first
 prometheus-ui: ## Prometheus on http://localhost:9090
 	kubectl -n monitoring port-forward service/kps-prometheus 9090:9090
 
-verify: ## Check signatures and digests of every pinned chart and image (CI runs this too)
-	./scripts/verify-pinned.sh
+verify: ## Check signatures and digests of every pinned chart and image (ENV=kind|aks; CI checks both)
+	./scripts/verify-pinned.sh $(ENV)
 
-kind-test: ## End-to-end smoke test through port-forwards (14 checks, places a test order)
-	PYTHON=$(PYTHON) ./scripts/kind-test.sh
+e2e-test: ## End-to-end smoke test through port-forwards (14 checks, places a test order; ENV=kind|aks)
+	ENV=$(ENV) PYTHON=$(PYTHON) ./scripts/kind-test.sh
+
+kind-test: ## Same as e2e-test ENV=kind
+	ENV=kind PYTHON=$(PYTHON) ./scripts/kind-test.sh
 
 kind-status: ## Show nodes, pods, HPAs and PDBs in the shopstack namespace
 	@kubectl get nodes
@@ -49,3 +54,21 @@ kind-status: ## Show nodes, pods, HPAs and PDBs in the shopstack namespace
 
 kind-down: ## Delete the cluster (database volume and Secrets included)
 	./scripts/kind-down.sh
+
+aks-state: ## AKS: create the Terraform state storage once (writes clusters/aks/terraform/backend.hcl)
+	./clusters/aks/state-storage.sh setup
+
+aks-up: ## AKS: Terraform, Entra ID kubeconfig, sealing key, Argo CD (about 15 min; shows the plan first)
+	./scripts/aks.sh up
+
+aks-stop: ## AKS: stop the cluster between sessions (stops the node charges)
+	./scripts/aks.sh stop
+
+aks-start: ## AKS: start it again
+	./scripts/aks.sh start
+
+aks-status: ## AKS: power state, nodes, Applications
+	./scripts/aks.sh status
+
+aks-down: ## AKS: destroy everything Terraform created (state storage stays)
+	./scripts/aks.sh down

@@ -1,3 +1,13 @@
 .DS_Store
 __pycache__/
 .ruff_cache/
+
+# Terraform: working files, state (can hold secrets), plans, personal values, backend settings
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+crash.log
+*.auto.tfvars
+backend.hcl

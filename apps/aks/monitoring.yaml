@@ -1,0 +1,201 @@
+# Monitoring: kube-prometheus-stack (Prometheus Operator, Prometheus, Alertmanager, Grafana,
+# kube-state-metrics) plus this repo's monitoring/ folder: the Grafana admin SealedSecret, network
+# policies, alert rules, the alert receiver and the dashboards. One Application with two sources, so
+# Grafana's Secret arrives in the same sync as Grafana. Wave -3: the web tier's canary analysis
+# (wave 0+) queries Prometheus.
+#
+# Kept small: one replica each, no node-exporter (it needs host access, refused by Pod Security
+# restricted), none of the chart's default rules or dashboards (they expect control-plane metrics,
+# which a managed control plane doesn't expose), no operator admission webhook (CI checks the rules
+# instead). Runs on AKS only: on the laptop's kind cluster it pushed the VM past its CPU limit.
+#
+# The chart isn't signed; CI checks that this version still has the digest recorded below. Every
+# image is pinned by digest in the values. The operator, its config reloader and kube-state-metrics
+# are signed, and CI checks those signatures; Prometheus, Alertmanager, Grafana and the Grafana
+# sidecar publish no signatures, so their digests are the integrity control.
+# chart-digest: sha256:0ec127c117905cfff022235b4c3370c3e9026e029cd1ebbae775e576a0334e01
+# verify-image: quay.io/prometheus-operator/prometheus-operator:v0.96.0@sha256:a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0 keyless ^https://github\.com/prometheus-operator/prometheus-operator/\.github/workflows/publish\.yaml@refs/tags/v0\.96\.0$ - https://token.actions.githubusercontent.com
+# verify-image: quay.io/prometheus-operator/prometheus-config-reloader:v0.96.0@sha256:02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d keyless ^https://github\.com/prometheus-operator/prometheus-operator/\.github/workflows/publish\.yaml@refs/tags/v0\.96\.0$ - https://token.actions.githubusercontent.com
+# verify-image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.21.0@sha256:f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47 keyless ^krel-trust@k8s-releng-prod\.iam\.gserviceaccount\.com$ - https://accounts.google.com
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: monitoring
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  sources:
+    - repoURL: ghcr.io/prometheus-community/charts
+      chart: kube-prometheus-stack
+      targetRevision: 96.9.1
+      helm:
+        valuesObject:
+          fullnameOverride: kps
+          crds:
+            enabled: true
+            upgradeJob:
+              enabled: false
+          # The curated rules are in monitoring/rules.yaml.
+          defaultRules:
+            create: false
+          # Scrape what a managed cluster exposes: kubelet (container metrics), kube-state-metrics, the
+          # monitoring stack itself, and the services' ServiceMonitors (from their charts).
+          kubeApiServer:
+            enabled: false
+          kubeControllerManager:
+            enabled: false
+          kubeScheduler:
+            enabled: false
+          kubeEtcd:
+            enabled: false
+          kubeProxy:
+            enabled: false
+          coreDns:
+            enabled: false
+          kubeDns:
+            enabled: false
+          nodeExporter:
+            enabled: false
+          windowsMonitoring:
+            enabled: false
+          kubelet:
+            enabled: true
+            serviceMonitor:
+              probes: false
+              resource: false
+          prometheusOperator:
+            # No validating webhook for PrometheusRules (it needs certificate Jobs and another
+            # image); CI checks the rules with promtool before merge.
+            admissionWebhooks:
+              enabled: false
+            tls:
+              enabled: false
+            image:
+              sha: a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
+            prometheusConfigReloader:
+              image:
+                sha: 02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d
+            resources:
+              requests: { cpu: 20m, memory: 48Mi }
+              limits: { memory: 128Mi }
+          prometheus:
+            prometheusSpec:
+              replicas: 1
+              image:
+                sha: 733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
+              # 30 s: enough resolution for the canary analysis's 1-minute windows and for alerts.
+              scrapeInterval: 30s
+              evaluationInterval: 30s
+              # 2 days on a 2 GiB volume: a restart keeps the history alerts and analysis use.
+              retention: 2d
+              retentionSize: 1500MB
+              # Pick up every ServiceMonitor, PodMonitor and PrometheusRule, whoever ships it; the
+              # Argo CD projects decide who may ship which.
+              serviceMonitorSelectorNilUsesHelmValues: false
+              podMonitorSelectorNilUsesHelmValues: false
+              ruleSelectorNilUsesHelmValues: false
+              resources:
+                requests: { cpu: 100m, memory: 300Mi }
+                limits: { memory: 800Mi }
+              storageSpec:
+                volumeClaimTemplate:
+                  spec:
+                    storageClassName: standard
+                    accessModes: [ReadWriteOnce]
+                    resources:
+                      requests: { storage: 2Gi }
+          alertmanager:
+            # Every alert goes to the in-cluster receiver (monitoring/alert-receiver.yaml), which
+            # logs it; in production this is PagerDuty, Opsgenie or Teams.
+            config:
+              global:
+                resolve_timeout: 5m
+              route:
+                receiver: alert-receiver
+                group_by: [alertname, service]
+                group_wait: 10s
+                group_interval: 1m
+                repeat_interval: 4h
+                routes: []
+              receivers:
+                - name: alert-receiver
+                  webhook_configs:
+                    - url: http://alert-receiver.monitoring.svc:8080/alerts
+                      send_resolved: true
+              inhibit_rules: []
+            alertmanagerSpec:
+              replicas: 1
+              image:
+                sha: 5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983
+              resources:
+                requests: { cpu: 10m, memory: 32Mi }
+                limits: { memory: 96Mi }
+          kube-state-metrics:
+            fullnameOverride: kube-state-metrics
+            image:
+              sha: f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+            resources:
+              requests: { cpu: 10m, memory: 48Mi }
+              limits: { memory: 128Mi }
+          grafana:
+            fullnameOverride: grafana
+            # Only the dashboards in monitoring/dashboards/, loaded by the sidecar.
+            defaultDashboardsEnabled: false
+            testFramework:
+              enabled: false
+            image:
+              sha: c8375d4bd9cdcf5c1fb69c501ed108a775df732778a7e1926f8570ab2b64b88c
+            admin:
+              existingSecret: grafana-admin
+              userKey: admin-user
+              passwordKey: admin-password
+            persistence:
+              enabled: false
+            initChownData:
+              enabled: false
+            # Admin password from the SealedSecret in monitoring/; no anonymous access or sign-up.
+            grafana.ini:
+              analytics: { reporting_enabled: false, check_for_updates: false, check_for_plugin_updates: false }
+              auth.anonymous: { enabled: false }
+              users: { allow_sign_up: false }
+              # Grafana 12+ downloads and starts a default set of plugins from grafana.com at
+              # startup (unpinned, unverified code, and it pinned the VM's CPU). Only the built-in
+              # Prometheus data source is used here.
+              plugins: { preinstall_disabled: true }
+            sidecar:
+              image:
+                sha: 50fd64ea92f7b1091c221f5185db7566ef27e39e63277ff14cec5c1bed3b41c9
+              resources:
+                requests: { cpu: 10m, memory: 48Mi }
+                limits: { memory: 128Mi }
+              dashboards:
+                enabled: true
+                label: grafana_dashboard
+                searchNamespace: monitoring
+            resources:
+              requests: { cpu: 30m, memory: 128Mi }
+              limits: { memory: 256Mi }
+    - repoURL: git@github.com:gopal-devops-labs/shopstack-gitops.git
+      targetRevision: main
+      path: monitoring
+      directory:
+        recurse: true
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+    syncOptions:
+      - CreateNamespace=true
+      # The CRDs are too large for client-side apply's last-applied annotation.
+      - ServerSideApply=true

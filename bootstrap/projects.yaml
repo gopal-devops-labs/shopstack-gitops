@@ -1,6 +1,6 @@
 # AppProjects: what each group of Applications may deploy, from where, and to where.
 # Applied once by scripts/argocd-up.sh on a new cluster, then kept in sync by Argo CD
-# (apps/kind/projects.yaml): change them through a pull request like anything else.
+# (apps/<env>/projects.yaml): change them through a pull request like anything else.
 
 # The built-in project, locked: every Application must name one of the projects below.
 apiVersion: argoproj.io/v1alpha1

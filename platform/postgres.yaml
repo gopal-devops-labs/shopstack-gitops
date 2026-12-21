@@ -1,5 +1,5 @@
-# Lab PostgreSQL: a single-replica StatefulSet with a
-# PersistentVolumeClaim on kind's local-path storage class. The platform owns the
+# Lab PostgreSQL: a single-replica StatefulSet with a PersistentVolumeClaim on the cluster's
+# default storage class (kind: local-path; AKS: Azure Disk). The platform owns the
 # database server; the API owns the schema (shopstack-api ADR 0002). In the cloud this is a
 # managed database created by Terraform (Projects 3 and 4).
 #

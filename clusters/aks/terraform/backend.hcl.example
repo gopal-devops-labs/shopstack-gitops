@@ -1,0 +1,8 @@
+# Where the Terraform state lives. The real file, backend.hcl, is git-ignored;
+# ../state-storage.sh setup creates the storage and writes it. Then:
+#   terraform init -backend-config=backend.hcl
+resource_group_name  = "rg-shopstack-tfstate-cus"
+storage_account_name = "<stshopstack + 6 characters, written by state-storage.sh>"
+container_name       = "tfstate"
+key                  = "aks/shopstack.tfstate"
+use_azuread_auth     = true

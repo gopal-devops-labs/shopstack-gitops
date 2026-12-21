@@ -1,0 +1,43 @@
+# Argo Rollouts controller (canary releases). Wave -2: its CRDs must exist before the web tier's
+# Rollout. The upstream chart isn't signed; CI checks that this version still has the digest
+# recorded below, so a re-pushed tag can't change what runs.
+# chart-digest: sha256:c5771d68faeb9d2248bd6f13c1fe36b266ac8139f4a4787b8560052e6e012ac6
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: argo-rollouts
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: platform
+  source:
+    repoURL: ghcr.io/argoproj/argo-helm
+    chart: argo-rollouts
+    targetRevision: 2.44.1
+    helm:
+      valuesObject:
+        controller:
+          replicas: 1
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+        dashboard:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argo-rollouts
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/enforce-version: latest
+    syncOptions:
+      - CreateNamespace=true
+      # The CRDs are too large for client-side apply's last-applied annotation.
+      - ServerSideApply=true

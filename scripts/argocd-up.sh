@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Install Argo CD on the kind cluster and hand the cluster over to Git:
+# Install Argo CD on an environment's cluster and hand the cluster over to Git:
 #   1. Argo CD from the pinned chart (digest checked: the upstream chart isn't signed);
 #   2. a read-only deploy key for this repo, from a file outside the repo (never in Git);
-#   3. the AppProjects, then the root Application. From then on Argo CD deploys apps/kind/.
+#   3. the AppProjects, then the environment's root Application (clusters/<env>/root.yaml).
+#      From then on Argo CD deploys apps/<env>/.
 # Idempotent: run it again after changing bootstrap/.
 #
+# Usage: scripts/argocd-up.sh [kind|aks]   (default: kind; the kubectl context is <env>-shopstack)
 # Settings (environment variables):
 #   ARGOCD_REPO_KEY   private half of the deploy key (default ~/.ssh/shopstack-gitops-argocd)
 set -euo pipefail
@@ -15,9 +17,11 @@ chart_digest=sha256:d81b7d4997dc4ba6526d14188198abf5de300faf5d86d5f8e627a071fee1
 chart=oci://ghcr.io/argoproj/argo-helm/argo-cd
 repo_url=git@github.com:gopal-devops-labs/shopstack-gitops.git
 key="${ARGOCD_REPO_KEY:-$HOME/.ssh/shopstack-gitops-argocd}"
+env="${1:-kind}"
+[[ -f "$root/clusters/$env/root.yaml" ]] || { echo "unknown environment $env (no clusters/$env/root.yaml)" >&2; exit 1; }
 
 [[ -r "$key" ]] || { echo "deploy key $key not found (README: \"Run it\")" >&2; exit 1; }
-kubectl config use-context kind-shopstack >/dev/null
+kubectl config use-context "$env-shopstack" >/dev/null
 
 anon="$(mktemp -d)"
 trap 'rm -rf "$anon"' EXIT
@@ -44,6 +48,6 @@ kubectl -n argocd create secret generic repo-shopstack-gitops \
 echo "repository credential: read-only deploy key"
 
 kubectl apply -f "$root/bootstrap/projects.yaml" >/dev/null
-kubectl apply -f "$root/bootstrap/root.yaml" >/dev/null
-echo "applied AppProjects and the root Application; Argo CD now syncs apps/kind/"
+kubectl apply -f "$root/clusters/$env/root.yaml" >/dev/null
+echo "applied AppProjects and the root Application; Argo CD now syncs apps/$env/"
 echo "watch: kubectl -n argocd get applications -w   (or make argocd-ui)"

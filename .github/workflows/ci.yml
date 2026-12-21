@@ -1,9 +1,10 @@
 # CI for the environment repo: every pull request and push to main.
-# Nothing reaches a cluster from here (Argo CD pulls from main after the merge); this checks that
-# what Argo CD would apply is valid, secure and signed: secret scan, workflow lint and ShellCheck
-# (shared workflow), schema validation of every manifest including Argo CD and Argo Rollouts
-# resources, a misconfiguration gate, signature and digest checks of every pinned chart and image,
-# and lint of the smoke test.
+# Nothing reaches a cluster from here (Argo CD pulls from main after the merge; Terraform is applied
+# from the operator's machine); this checks that what would be applied is valid, secure and signed:
+# secret scan, workflow lint and ShellCheck (shared workflow), schema validation of every manifest
+# including Argo CD and Argo Rollouts resources, a misconfiguration gate over manifests and
+# Terraform, Terraform fmt/validate/TFLint, signature and digest checks of every pinned chart and
+# image in each environment, and lint of the smoke test.
 name: ci
 
 on:
@@ -28,12 +29,14 @@ env:
   CRDS_CATALOG: https://raw.githubusercontent.com/datreeio/CRDs-catalog/3b743852b824013b4c6f16fbe7668882adb3e9af
   HELM_VERSION: 4.3.2
   HELM_SHA256: d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983
+  TF_VERSION: 1.17.0
+  TFLINT_VERSION: v0.66.0
 
 jobs:
   hygiene:
     uses: gopal-devops-labs/shopstack-ci/.github/workflows/repo-hygiene.yml@v1
     with:
-      shell-scripts: scripts/*.sh
+      shell-scripts: scripts/*.sh clusters/*/*.sh
 
   manifests:
     name: manifests (kubeconform, trivy)
@@ -61,7 +64,7 @@ jobs:
           kubeconform -strict -summary -kubernetes-version "$KUBERNETES_VERSION" \
             -schema-location default \
             -schema-location "$CRDS_CATALOG/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json" \
-            bootstrap/namespace.yaml bootstrap/projects.yaml bootstrap/root.yaml \
+            bootstrap/namespace.yaml bootstrap/projects.yaml clusters/kind/root.yaml clusters/aks/root.yaml \
             bootstrap/sealed-secrets/namespace.yaml \
             apps/ platform/ monitoring/ smoke-rendered.yaml drills/client.yaml
 
@@ -76,10 +79,51 @@ jobs:
           format: table
           exit-code: "1"
 
-  verify:
-    name: pinned charts and images (cosign signatures, digests)
+  terraform:
+    name: terraform (fmt, validate, tflint)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff clusters
+
+      - name: terraform validate (no backend, no Azure access; providers from the lock file)
+        working-directory: clusters/aks/terraform
+        run: |
+          terraform init -backend=false -lockfile=readonly
+          terraform validate
+
+      - uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: TFLint (azurerm ruleset)
+        env:
+          GITHUB_TOKEN: ${{ github.token }} # avoids rate limits when downloading the plugin
+        run: |
+          tflint --init --config "$GITHUB_WORKSPACE/.tflint.hcl"
+          tflint --chdir clusters/aks/terraform --config "$GITHUB_WORKSPACE/.tflint.hcl" --format compact
+
+  verify:
+    name: pinned charts and images, ${{ matrix.env }} (cosign signatures, digests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        env: [kind, aks]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,7 +141,9 @@ jobs:
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Verify every pinned chart and image
-        run: scripts/verify-pinned.sh kind
+        env:
+          ENVIRONMENT: ${{ matrix.env }}
+        run: scripts/verify-pinned.sh "$ENVIRONMENT"
 
   lint:
     name: lint the smoke test (ruff)

@@ -1,0 +1,19 @@
+# shopstack-api settings for the AKS environment.
+# The chart version this environment runs is pinned in apps/aks/shopstack-api.yaml.
+config:
+  environment: aks
+  docsEnabled: true
+seed:
+  enabled: true
+autoscaling:
+  # Scale down after 60 s of low load instead of 300 s, so the HPA drill is quick.
+  scaleDownStabilizationSeconds: 60
+networkPolicy:
+  # Who may call the API: the web tier, and the post-deploy smoke gate (smoke/).
+  ingressFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: shopstack-web
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: smoke-gate

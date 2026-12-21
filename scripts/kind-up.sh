@@ -33,20 +33,8 @@ grep -q -- '--kubelet-insecure-tls' "$tmp/metrics-server-kind.yaml"
 kubectl apply -f "$tmp/metrics-server-kind.yaml" >/dev/null
 echo "applied  metrics-server ${ms_version}"
 
-kubectl apply -f "$root/platform/namespace.yaml" >/dev/null
-
-# The Sealed Secrets key, before the controller starts, so the SealedSecrets in Git decrypt here.
-# The private key goes from its file into the cluster through a pipe; it's never printed.
-key_dir="${SEALING_KEY_DIR:-$HOME/.config/shopstack}"
-[[ -f "$key_dir/sealed-secrets.key" ]] || { echo "no sealing key in $key_dir: run \`make sealing-key\`" >&2; exit 1; }
-cmp -s "$key_dir/sealed-secrets.crt" "$root/bootstrap/sealed-secrets/cert.pem" \
-  || { echo "bootstrap/sealed-secrets/cert.pem doesn't match the key in $key_dir" >&2; exit 1; }
-kubectl apply -f "$root/bootstrap/sealed-secrets/namespace.yaml" >/dev/null
-kubectl -n sealed-secrets create secret tls sealing-key \
-  --cert="$key_dir/sealed-secrets.crt" --key="$key_dir/sealed-secrets.key" --dry-run=client -o yaml \
-  | kubectl label --local -f - -o yaml sealedsecrets.bitnami.com/sealed-secrets-key=active \
-  | kubectl apply -f - >/dev/null
-echo "loaded   sealing key into sealed-secrets/sealing-key"
+# The shopstack namespace and the Sealed Secrets key (shared with the AKS environment).
+"$root/scripts/cluster-prepare.sh" "kind-$cluster"
 
 kubectl -n kube-system rollout status deployment/metrics-server --timeout=120s
 kubectl get nodes

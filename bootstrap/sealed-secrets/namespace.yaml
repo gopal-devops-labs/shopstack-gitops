@@ -1,5 +1,6 @@
-# Sealed Secrets' namespace, created by `make kind-up` so the sealing key can be loaded before the
-# controller starts. Argo CD then deploys the controller here (apps/kind/sealed-secrets.yaml).
+# Sealed Secrets' namespace, created by scripts/cluster-prepare.sh so the sealing key can be
+# loaded before the controller starts. Argo CD then deploys the controller here
+# (apps/<env>/sealed-secrets.yaml).
 apiVersion: v1
 kind: Namespace
 metadata:

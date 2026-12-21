@@ -1,0 +1,27 @@
+# The AppProjects in bootstrap/projects.yaml, so a change to them in Git reaches the cluster like
+# any other change. scripts/argocd-up.sh applies them once on a new cluster (the root Application
+# needs its project to exist first); from then on Argo CD keeps them in sync and undoes manual edits.
+# Wave -4: before anything they govern. No prune and no finalizer: removing a project from Git, or
+# deleting this Application, must not delete a project that Applications still use.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: projects
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  project: bootstrap
+  source:
+    repoURL: git@github.com:gopal-devops-labs/shopstack-gitops.git
+    targetRevision: main
+    path: bootstrap
+    directory:
+      include: projects.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true

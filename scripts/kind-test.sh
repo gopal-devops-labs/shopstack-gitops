@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end smoke test against ShopStack on kind:
+# End-to-end smoke test against ShopStack in an environment (kind by default; ENV=aks for AKS):
 # port-forward the web and API Services, run the 14-check smoke test with
 # --write, then stop the port-forwards.
 set -euo pipefail
@@ -9,7 +9,7 @@ python="${PYTHON:-python3}"
 web_port="${WEB_PORT:-18080}"
 api_port="${API_PORT:-18000}"
 
-kubectl config use-context kind-shopstack >/dev/null
+kubectl config use-context "${ENV:-kind}-shopstack" >/dev/null
 kubectl -n shopstack port-forward service/shopstack-web "$web_port:8080" >/dev/null &
 web_pf=$!
 kubectl -n shopstack port-forward service/shopstack-api "$api_port:8000" >/dev/null &

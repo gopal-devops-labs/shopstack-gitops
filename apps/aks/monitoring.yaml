@@ -104,7 +104,7 @@ spec:
               storageSpec:
                 volumeClaimTemplate:
                   spec:
-                    storageClassName: standard
+                    # No storageClassName: the cluster's default (AKS: Azure Disk, StandardSSD).
                     accessModes: [ReadWriteOnce]
                     resources:
                       requests: { storage: 2Gi }

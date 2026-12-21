@@ -72,6 +72,12 @@ spec:
         crds:
           migration:
             enabled: false
+        features:
+          # A webhook on every resource of every API group, protecting labels on resources made by
+          # Kyverno "generate" rules, which this repo doesn't use. AKS refuses to stop or start a
+          # cluster with such a wildcard webhook (found when stopping it after the round 4 drills).
+          protectGenerationLabels:
+            enabled: false
   destination:
     server: https://kubernetes.default.svc
     namespace: kyverno
